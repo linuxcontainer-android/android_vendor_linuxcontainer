@@ -1,0 +1,117 @@
+/*
+ * Resource limits of the containers. Each container lives in a cgroup of its
+ * own under /sys/fs/cgroup/linuxcontainer (the cgroup v2 tree of Android,
+ * where the memory controller already is): its init and its sessions are
+ * cloned straight into it (CLONE_INTO_CGROUP), and every process of the
+ * container inherits it. Limits:
+ *  - memory.max, 40% of the RAM: past it the kernel reclaims, then kills
+ *    inside the container, never in Android (no memory.high: its throttling
+ *    stalls a program that keeps allocating, instead of ending it);
+ *  - memory.swap.max, a quarter of the RAM: the zram of Android is shared;
+ *  - pids.max: a fork bomb stays in the container.
+ * The container sees its own cgroup as the root (a cgroup namespace).
+ */
+#include "cgroup.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdio>
+#include <thread>
+
+#include <android-base/file.h>
+#include <android-base/logging.h>
+#include <android-base/strings.h>
+
+namespace linuxcontainer {
+
+using ::android::base::unique_fd;
+
+namespace {
+
+constexpr char kHostRoot[] = "/sys/fs/cgroup";
+constexpr char kRoot[] = "/sys/fs/cgroup/linuxcontainer";
+constexpr int kMemoryMaxPercent = 40;
+constexpr int kSwapMaxPercent = 25;
+constexpr int kPidsMax = 4096;
+
+bool Write(const std::string& path, const std::string& value) {
+    if (::android::base::WriteStringToFile(value, path)) return true;
+    PLOG(ERROR) << "cgroup: write " << value << " to " << path;
+    return false;
+}
+
+uint64_t MemTotal() {
+    std::string meminfo;
+    if (!::android::base::ReadFileToString("/proc/meminfo", &meminfo)) return 0;
+    unsigned long long kb = 0;
+    if (sscanf(meminfo.c_str(), "MemTotal: %llu kB", &kb) != 1) return 0;
+    return kb * 1024;
+}
+
+std::string Path(const std::string& name) {
+    return std::string(kRoot) + "/" + name;
+}
+
+}  // namespace
+
+bool SetupCgroupRoot() {
+    /* Android enables memory at the root; pids is ours (no limit outside) */
+    std::string controllers;
+    ::android::base::ReadFileToString(std::string(kHostRoot) + "/cgroup.controllers", &controllers);
+    for (const char* c : {"memory", "pids"}) {
+        if (controllers.find(c) == std::string::npos) {
+            LOG(ERROR) << "cgroup: no " << c << " controller";
+            return false;
+        }
+    }
+    if (!Write(std::string(kHostRoot) + "/cgroup.subtree_control", "+memory +pids")) return false;
+    /* chmod: the umask of the service is 077, and the containers read their cgroup */
+    if ((mkdir(kRoot, 0755) < 0 && errno != EEXIST) || chmod(kRoot, 0755) < 0) {
+        PLOG(ERROR) << "cgroup: mkdir " << kRoot;
+        return false;
+    }
+    return Write(std::string(kRoot) + "/cgroup.subtree_control", "+memory +pids");
+}
+
+unique_fd CreateCgroup(const std::string& name) {
+    std::string path = Path(name);
+    struct stat st;
+    if (stat(path.c_str(), &st) == 0) RemoveCgroup(name);
+    if (mkdir(path.c_str(), 0755) < 0 || chmod(path.c_str(), 0755) < 0) {
+        PLOG(ERROR) << "cgroup: mkdir " << path;
+        return unique_fd();
+    }
+    uint64_t mem = MemTotal();
+    if (mem > 0) {
+        Write(path + "/memory.max", std::to_string(mem / 100 * kMemoryMaxPercent));
+        Write(path + "/memory.swap.max", std::to_string(mem / 100 * kSwapMaxPercent));
+    }
+    Write(path + "/pids.max", std::to_string(kPidsMax));
+    unique_fd fd(open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (fd < 0) PLOG(ERROR) << "cgroup: open " << path;
+    return fd;
+}
+
+unique_fd OpenCgroup(const std::string& name) {
+    return unique_fd(open(Path(name).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+}
+
+void RemoveCgroup(const std::string& name) {
+    std::string path = Path(name);
+    ::android::base::WriteStringToFile("1", path + "/cgroup.kill");
+    /* The killed processes leave the cgroup as they are reaped */
+    for (int i = 0; i < 50; i++) {
+        if (rmdir(path.c_str()) == 0 || errno == ENOENT) return;
+        if (errno != EBUSY) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    PLOG(WARNING) << "cgroup: rmdir " << path;
+}
+
+}  // namespace linuxcontainer

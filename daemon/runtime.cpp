@@ -179,7 +179,12 @@ bool SetupRootfs(const std::string& image, const std::string& root,
     const unsigned long kNoExec = MS_NOSUID | MS_NODEV | MS_NOEXEC;
     MountOrLog("proc", root + "/proc", "proc", kNoExec);
     MountOrLog("sysfs", root + "/sys", "sysfs", kNoExec | MS_RDONLY);
-    MountOrLog("cgroup2", root + "/sys/fs/cgroup", "cgroup2", kNoExec);
+    /*
+     * Read-only: the cgroup of the container is the root of its view, and its
+     * limits are files of it (Android lets every domain write cgroup files,
+     * and mounts cgroup2 without nsdelegate)
+     */
+    MountOrLog("cgroup2", root + "/sys/fs/cgroup", "cgroup2", kNoExec | MS_RDONLY);
 
     const std::string dev = root + "/dev";
     if (!MountOrLog("tmpfs", dev, "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=755,size=65536k"))
@@ -266,6 +271,18 @@ void NoopHandler(int) {}
 
 }  // namespace
 
+/*
+ * The daemon is a native service, never killed for memory (-1000): the
+ * programs of a container go first, after the background apps of Android and
+ * before the visible ones. Inside its cgroup the kernel kills within the
+ * container anyway.
+ */
+static void SetOomScoreAdj() {
+    int fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+    if (fd < 0 || write(fd, "700", 3) != 3) Log("oom_score_adj: %s", strerror(errno));
+    if (fd >= 0) close(fd);
+}
+
 int RunContainerInit(int argc, char** argv) {
     if (argc != 6) {
         Log("usage: --init IMAGE MOUNTPOINT HOSTNAME READY_FD");
@@ -280,6 +297,15 @@ int RunContainerInit(int argc, char** argv) {
         Log("--init must run as PID 1 of a new PID namespace");
         return 2;
     }
+    /*
+     * Born in the cgroup of the container: from here on it is the root of the
+     * cgroup tree the container sees (and mounts at /sys/fs/cgroup)
+     */
+    if (unshare(CLONE_NEWCGROUP) < 0) {
+        Log("unshare cgroup: %s", strerror(errno));
+        return 1;
+    }
+    /* The init keeps -1000: an OOM in the container kills its programs, not the container */
     if (!SetupRootfs(image, root, hostname)) return 1;
     DropHostCapabilities();
 
@@ -307,9 +333,10 @@ int RunAttach(int argc, char** argv) {
     const std::string user = argv[4];
 
     /* Open all the namespaces first: /proc changes once in the mount namespace */
-    static const char* const kNs[] = {"ipc", "uts", "pid", "mnt"};
-    int fds[4];
-    for (int i = 0; i < 4; i++) {
+    static const char* const kNs[] = {"cgroup", "ipc", "uts", "pid", "mnt"};
+    constexpr int kNsCount = sizeof(kNs) / sizeof(kNs[0]);
+    int fds[kNsCount];
+    for (int i = 0; i < kNsCount; i++) {
         fds[i] = open(("/proc/" + pid + "/ns/" + kNs[i]).c_str(), O_RDONLY | O_CLOEXEC);
         if (fds[i] < 0) {
             Log("open ns %s: %s", kNs[i], strerror(errno));
@@ -326,7 +353,8 @@ int RunAttach(int argc, char** argv) {
         Log("open root: %s", strerror(errno));
         return 1;
     }
-    for (int i = 0; i < 4; i++) {
+    SetOomScoreAdj();
+    for (int i = 0; i < kNsCount; i++) {
         if (setns(fds[i], 0) < 0) {
             Log("setns %s: %s", kNs[i], strerror(errno));
             return 1;

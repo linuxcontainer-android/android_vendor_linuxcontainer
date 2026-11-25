@@ -76,3 +76,11 @@ unix_socket_connect(linuxcontainerd, dnsproxyd, netd)
 
 # Callbacks to the clients (the terminal app, the Wayland app)
 binder_call(linuxcontainerd, priv_app)
+
+# The cgroups of the containers (/sys/fs/cgroup/linuxcontainer): the pids
+# controller at the root, a cgroup with limits for each container, its
+# processes cloned into it, killed and removed when it stops
+allow linuxcontainerd cgroup_v2:dir create_dir_perms;
+allow linuxcontainerd cgroup_v2:file rw_file_perms;
+# The limits are a share of the RAM
+allow linuxcontainerd proc_meminfo:file r_file_perms;

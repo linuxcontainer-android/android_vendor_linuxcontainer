@@ -14,6 +14,7 @@
 #include <binder/IServiceManager.h>
 #include <binder/ProcessState.h>
 
+#include "cgroup.h"
 #include "dns.h"
 #include "runtime.h"
 #include "service.h"
@@ -48,6 +49,7 @@ int main(int argc, char** argv) {
     const char* dir = getenv("LINUXCONTAINER_DIR");
     auto service = android::sp<linuxcontainer::LinuxContainerService>::make(
             dir ? dir : kDefaultDir, exe);
+    if (!linuxcontainer::SetupCgroupRoot()) LOG(FATAL) << "no cgroups for the containers";
     service->StartReaper();
     linuxcontainer::StartDnsProxy();
 

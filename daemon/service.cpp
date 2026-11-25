@@ -18,11 +18,15 @@
 #include <cstring>
 #include <thread>
 
+#include <linux/sched.h>
+
 #include <android-base/logging.h>
 #include <android-base/unique_fd.h>
 #include <binder/IPCThreadState.h>
 #include <binder/IServiceManager.h>
 #include <private/android_filesystem_config.h>
+
+#include "cgroup.h"
 
 namespace linuxcontainer {
 
@@ -60,13 +64,18 @@ bool ValidUser(const std::string& user) {
 }
 
 /*
- * fork() for a child that only executes: clone() with the given namespace
- * flags and no stack, so the child of this multithreaded process runs no
- * atfork handler. Between clone and exec it only uses async-signal-safe calls.
+ * fork() for a child that only executes: clone3() with the given namespace
+ * flags, into the cgroup CGROUP_FD (the one of the container), and no stack,
+ * so the child of this multithreaded process runs no atfork handler. Between
+ * clone and exec it only uses async-signal-safe calls.
  */
-pid_t CloneAndExec(unsigned long ns_flags, const char* exe, char* const argv[],
+pid_t CloneAndExec(unsigned long ns_flags, int cgroup_fd, const char* exe, char* const argv[],
                    const std::vector<int>& keep_fds) {
-    pid_t pid = static_cast<pid_t>(syscall(__NR_clone, ns_flags | SIGCHLD, 0, 0, 0, 0));
+    struct clone_args args = {};
+    args.flags = ns_flags | CLONE_INTO_CGROUP;
+    args.exit_signal = SIGCHLD;
+    args.cgroup = static_cast<uint64_t>(cgroup_fd);
+    pid_t pid = static_cast<pid_t>(syscall(__NR_clone3, &args, sizeof(args)));
     if (pid != 0) return pid;
 
     sigset_t all;
@@ -172,13 +181,19 @@ Status LinuxContainerService::start(const std::string& name) {
 
     std::string image = Image(name), mount_point = MountPoint(name);
     mkdir(kMountDir, 0755);
+    unique_fd cgroup = CreateCgroup(name);
+    if (cgroup < 0) {
+        SetState(name, ContainerState::ERROR);
+        return Error(ILinuxContainerService::ERROR_START_FAILED, name + ": no cgroup");
+    }
     std::string fd_arg = std::to_string(ready_wr.get());
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
                           image.data(), mount_point.data(), const_cast<char*>(name.c_str()),
                           fd_arg.data(), nullptr};
     pid_t pid = CloneAndExec(CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWIPC,
-                             self_exe_.c_str(), argv, {ready_wr.get()});
+                             cgroup.get(), self_exe_.c_str(), argv, {ready_wr.get()});
     if (pid < 0) {
+        RemoveCgroup(name);
         SetState(name, ContainerState::ERROR);
         return Error(ILinuxContainerService::ERROR_START_FAILED,
                      std::string("clone: ") + strerror(errno));
@@ -262,7 +277,10 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
     std::string user_arg = user;
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--attach"),
                           pid_arg.data(), pts_arg.data(), user_arg.data(), nullptr};
-    pid_t pid = CloneAndExec(0, self_exe_.c_str(), argv, {});
+    unique_fd cgroup = OpenCgroup(name);
+    if (cgroup < 0)
+        return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, name + ": no cgroup");
+    pid_t pid = CloneAndExec(0, cgroup.get(), self_exe_.c_str(), argv, {});
     if (pid < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED,
                      std::string("fork: ") + strerror(errno));
@@ -321,6 +339,7 @@ void LinuxContainerService::Reaper() {
                 if (c.init_pid != pid) continue;
                 c.init_pid = -1;
                 LOG(INFO) << name << ": init exited, status " << status;
+                RemoveCgroup(name);
                 if (c.state != ContainerState::STARTING)
                     SetState(name, ContainerState::STOPPED);
                 break;
