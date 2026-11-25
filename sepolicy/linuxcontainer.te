@@ -1,7 +1,84 @@
 # Linux Container Framework: the programs of a Linux container (a Debian
-# root filesystem in /data/linuxcontainer), entered by linuxcontainerd with a
-# dyntransition.
-type linuxcontainer, domain, coredomain;
+# root filesystem on an ext4 image, see linuxcontainer_file), entered by
+# linuxcontainerd with a dyntransition. Inside the container they are a Linux
+# system of their own: they own its files and its processes, use the network
+# of Android, and are root over the container (not over Android: the daemon
+# drops the capabilities that act on the host).
+type linuxcontainer, domain, coredomain, linux_container_domain;
 
-# During development: the rules come from the denials, then enforcing
-permissive linuxcontainer;
+# Its files: programs, libraries, data, installed and updated by apt
+allow linuxcontainer linuxcontainer_file:dir create_dir_perms;
+allow linuxcontainer linuxcontainer_file:{ file lnk_file sock_file fifo_file } { create_file_perms link };
+allow linuxcontainer linuxcontainer_file:file { execute execute_no_trans map };
+allow linuxcontainer linuxcontainer_file:filesystem getattr;
+# The ioctls on its own files (dpkg: FS_IOC_FIEMAP); Android filters the
+# ioctls of every domain
+allowxperm linuxcontainer linuxcontainer_file:{ file dir } ioctl { 0x0001-0xffff };
+
+# /dev, /run, /tmp, /dev/shm on tmpfs; the device nodes of /dev
+allow linuxcontainer tmpfs:dir create_dir_perms;
+allow linuxcontainer tmpfs:{ file lnk_file sock_file fifo_file } { create_file_perms link };
+allow linuxcontainer tmpfs:file map;
+allow linuxcontainer tmpfs:filesystem getattr;
+allow linuxcontainer { null_device zero_device random_device owntty_device }:chr_file rw_file_perms;
+allow linuxcontainer devpts:dir r_dir_perms;
+allow linuxcontainer devpts:chr_file { rw_file_perms ioctl setattr };
+allowxperm linuxcontainer devpts:chr_file ioctl unpriv_tty_ioctls;
+# Pseudo-terminals of their own (sudo use_pty), console type (clear_console)
+allowxperm linuxcontainer devpts:chr_file ioctl { TIOCGPTN TIOCSPTLCK 0x5441 0x4b33 };
+
+# The terminal opened by linuxcontainerd for the session, its parent
+allow linuxcontainer linuxcontainerd:fd use;
+allow linuxcontainer linuxcontainerd:process sigchld;
+# The container's init (PID 1) as ps and the like see it
+allow linuxcontainer linuxcontainerd:dir r_dir_perms;
+allow linuxcontainer linuxcontainerd:file r_file_perms;
+
+# Its own processes: root of the container, users, sudo, job control
+allow linuxcontainer self:capability {
+    chown dac_override dac_read_search fowner fsetid kill setgid setuid
+    setpcap net_bind_service net_raw sys_chroot audit_write sys_resource
+};
+allow linuxcontainer self:process {
+    fork sigchld sigkill sigstop signull signal getsched setsched getsession
+    getpgid setpgid getcap setcap setrlimit getrlimit
+};
+allow linuxcontainer self:fifo_file rw_file_perms;
+allowxperm linuxcontainer self:fifo_file ioctl unpriv_tty_ioctls;
+# Session keyrings (pam_keyinit)
+allow linuxcontainer self:key { search write view read link };
+allow linuxcontainer self:dir r_dir_perms;
+allow linuxcontainer self:file rw_file_perms;
+allow linuxcontainer self:lnk_file read;
+allow linuxcontainer self:{ unix_stream_socket unix_dgram_socket } create_socket_perms;
+allow linuxcontainer self:unix_stream_socket { listen accept connectto };
+allow linuxcontainer self:netlink_audit_socket { create_socket_perms_no_ioctl nlmsg nlmsg_relay };
+allow linuxcontainer self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg nlmsg_read };
+allowxperm linuxcontainer self:netlink_route_socket nlmsg {
+    RTM_GETLINK RTM_GETADDR RTM_GETROUTE RTM_GETNEIGH RTM_GETNEIGHTBL
+};
+
+# /proc and /sys, read-only (/sys is mounted read-only), the cgroup tree.
+# Android denies system domains the files of /proc and /sys without a label of
+# their own: only the labeled ones the programs need.
+allow linuxcontainer { proc sysfs }:dir r_dir_perms;
+allow linuxcontainer { proc sysfs }:lnk_file read;
+allow linuxcontainer {
+    proc_meminfo proc_stat proc_loadavg proc_uptime proc_version
+    proc_filesystems proc_cpuinfo
+}:file r_file_perms;
+r_dir_file(linuxcontainer, cgroup_v2)
+allow linuxcontainer { proc_pid_max proc_tty_drivers }:file r_file_perms;
+# sudo probes /proc/sys/kernel/cap_last_cap and seccomp/actions_avail, unlabeled
+# (denied to system domains) and optional to it
+dontaudit linuxcontainer proc:file r_file_perms;
+
+# The network of Android. Not net_admin: the network is shared with Android,
+# whose configuration the root of a container must not change (apt asks for it,
+# and does without)
+net_domain(linuxcontainer)
+dontaudit linuxcontainer self:capability net_admin;
+allow linuxcontainer self:{ tcp_socket udp_socket rawip_socket } create_socket_perms;
+allow linuxcontainer self:icmp_socket create_socket_perms_no_ioctl;
+allow linuxcontainer node:{ tcp_socket udp_socket } node_bind;
+allow linuxcontainer port:{ tcp_socket udp_socket } name_bind;

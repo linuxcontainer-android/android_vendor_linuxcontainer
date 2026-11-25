@@ -3,18 +3,76 @@
 # pivot_root and pseudo-terminals of the containers. Its re-executions as the
 # PID 1 of a container (--init) and as the entry of a terminal session
 # (--attach) stay in this domain.
-type linuxcontainerd, domain, coredomain;
+type linuxcontainerd, domain, coredomain, linux_container_domain;
 type linuxcontainerd_exec, system_file_type, exec_type, file_type;
 
 init_daemon_domain(linuxcontainerd)
+
+# Binder service, callers' permission (permission controller of system_server)
 binder_use(linuxcontainerd)
 add_service(linuxcontainerd, linuxcontainer_service)
+allow linuxcontainerd permission_service:service_manager find;
+binder_call(linuxcontainerd, system_server)
 
-# The programs of a container run in linuxcontainer. Android allows entering
-# a domain only through system (or vendor) executables, so the session moves
-# there itself (setcon) right before executing the login of the container.
-allow linuxcontainerd self:process setcurrent;
-allow linuxcontainerd linuxcontainer:process dyntransition;
+# --init and --attach: the daemon executes itself
+allow linuxcontainerd linuxcontainerd_exec:file execute_no_trans;
 
-# During development: the rules come from the denials, then enforcing
-permissive linuxcontainerd;
+# Namespaces, mounts, pivot_root, hostname; capability bounding set of the
+# containers; root over the files of the containers
+allow linuxcontainerd self:capability {
+    sys_admin sys_chroot setpcap chown fowner dac_override dac_read_search
+    kill net_bind_service
+};
+allow linuxcontainerd self:process { setcurrent setexec };
+# /proc/PID/root and /proc/PID/ns of the containers' init (same domain); the
+# namespace files are not labeled
+allow linuxcontainerd self:dir r_dir_perms;
+allow linuxcontainerd self:file r_file_perms;
+allow linuxcontainerd self:lnk_file read;
+allow linuxcontainerd unlabeled:file { open read };
+
+# The image: loop device, ext4 mounted with context=linuxcontainer_file
+allow linuxcontainerd linuxcontainer_data_file:dir r_dir_perms;
+allow linuxcontainerd linuxcontainer_data_file:file rw_file_perms;
+allow linuxcontainerd block_device:dir search;
+allow linuxcontainerd loop_control_device:chr_file rw_file_perms;
+allow linuxcontainerd loop_device:blk_file rw_file_perms;
+allowxperm linuxcontainerd loop_control_device:chr_file ioctl LOOP_CTL_GET_FREE;
+allowxperm linuxcontainerd loop_device:blk_file ioctl LOOP_CONFIGURE;
+allow linuxcontainerd tmpfs:dir create_dir_perms;
+allow linuxcontainerd linuxcontainer_mnt_file:dir { create_dir_perms mounton };
+allow linuxcontainerd labeledfs:filesystem { relabelfrom unmount };
+# LOOP_CONFIGURE sets up the kernel worker of the loop device
+allow linuxcontainerd kernel:process setsched;
+allow linuxcontainerd linuxcontainer_file:filesystem { mount unmount relabelto relabelfrom };
+
+# Setting up the root filesystem of a container
+allow linuxcontainerd linuxcontainer_file:dir { create_dir_perms mounton };
+allow linuxcontainerd linuxcontainer_file:file create_file_perms;
+allow linuxcontainerd linuxcontainer_file:lnk_file create_file_perms;
+allow linuxcontainerd { proc sysfs cgroup_v2 tmpfs devpts }:filesystem { mount unmount };
+allow linuxcontainerd tmpfs:file { create_file_perms mounton };
+allow linuxcontainerd tmpfs:lnk_file create_file_perms;
+allow linuxcontainerd { null_device zero_device random_device owntty_device device }:chr_file getattr;
+allow linuxcontainerd { rootfs tmpfs sysfs }:dir mounton;
+allow linuxcontainerd rootfs:filesystem unmount;
+
+# The process of a session moves to the container domain (setcon), and the
+# daemon follows the containers' processes
+allow linuxcontainerd linuxcontainer:process { dyntransition sigkill signal signull };
+
+# Pseudo-terminals: master through /proc/PID/root/dev/pts/ptmx, slave for
+# the session
+allow linuxcontainerd devpts:dir r_dir_perms;
+allow linuxcontainerd devpts:chr_file { rw_file_perms ioctl };
+allowxperm linuxcontainerd devpts:chr_file ioctl { TIOCSPTLCK TIOCGPTN TIOCSWINSZ TIOCSCTTY };
+
+# DNS of the containers on 127.0.0.53, through the resolver of Android
+net_domain(linuxcontainerd)
+allow linuxcontainerd self:udp_socket { create bind read write getattr };
+allow linuxcontainerd node:udp_socket node_bind;
+allow linuxcontainerd port:udp_socket name_bind;
+unix_socket_connect(linuxcontainerd, dnsproxyd, netd)
+
+# Callbacks to the clients (the terminal app, the Wayland app)
+binder_call(linuxcontainerd, priv_app)
