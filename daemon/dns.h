@@ -1,0 +1,8 @@
+#pragma once
+
+namespace linuxcontainer {
+
+/* DNS of the containers on 127.0.0.53:53, answered by the resolver of Android */
+void StartDnsProxy();
+
+}  // namespace linuxcontainer

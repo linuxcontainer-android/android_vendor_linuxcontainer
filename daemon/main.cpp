@@ -14,6 +14,7 @@
 #include <binder/IServiceManager.h>
 #include <binder/ProcessState.h>
 
+#include "dns.h"
 #include "runtime.h"
 #include "service.h"
 
@@ -48,6 +49,7 @@ int main(int argc, char** argv) {
     auto service = android::sp<linuxcontainer::LinuxContainerService>::make(
             dir ? dir : kDefaultDir, exe);
     service->StartReaper();
+    linuxcontainer::StartDnsProxy();
 
     android::ProcessState::self()->setThreadPoolMaxThreadCount(4);
     android::status_t status =

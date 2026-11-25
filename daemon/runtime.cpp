@@ -70,6 +70,8 @@ void WriteFile(const std::string& path, const std::string& content) {
         return;
     }
     if (write(fd, content.data(), content.size()) < 0) Log("write %s: %s", path.c_str(), strerror(errno));
+    /* Readable by everyone whatever the umask of the daemon (077 from init) */
+    fchmod(fd, 0644);
     close(fd);
 }
 
@@ -198,8 +200,11 @@ bool SetupRootfs(const std::string& image, const std::string& root,
     MountOrLog("tmpfs", root + "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=755");
     MountOrLog("tmpfs", root + "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 
-    /* The network is the one of Android, which has no resolv.conf to share */
-    WriteFile(root + "/etc/resolv.conf", "nameserver 1.1.1.1\nnameserver 9.9.9.9\n");
+    /*
+     * The network is the one of Android, which has no resolv.conf to share:
+     * linuxcontainerd answers DNS on 127.0.0.53 through the resolver of Android
+     */
+    WriteFile(root + "/etc/resolv.conf", "nameserver 127.0.0.53\noptions edns0 trust-ad\n");
     WriteFile(root + "/etc/hostname", hostname + "\n");
     WriteFile(root + "/etc/hosts",
               "127.0.0.1\tlocalhost\n127.0.1.1\t" + hostname + "\n::1\t\tlocalhost ip6-localhost\n");

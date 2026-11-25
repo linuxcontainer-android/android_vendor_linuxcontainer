@@ -49,10 +49,12 @@ cc_binary {
     name: "linuxcontainerd",
     defaults: ["linuxcontainer_defaults"],
     srcs: [
+        "daemon/dns.cpp",
         "daemon/main.cpp",
         "daemon/runtime.cpp",
         "daemon/service.cpp",
     ],
+    shared_libs: ["libandroid"],
     init_rc: ["linuxcontainerd.rc"],
 }
 
