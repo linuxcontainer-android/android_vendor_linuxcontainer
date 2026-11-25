@@ -1,0 +1,9 @@
+# Linux Container Framework: the container service
+on post-fs-data
+    mkdir /data/linuxcontainer 0700 root root
+
+service linuxcontainerd /system_ext/bin/linuxcontainerd
+    class main
+    user root
+    group root
+    capabilities SYS_ADMIN SYS_CHROOT SYS_PTRACE SETUID SETGID CHOWN DAC_OVERRIDE FOWNER KILL SETPCAP MKNOD NET_ADMIN SYS_RESOURCE AUDIT_WRITE NET_RAW DAC_READ_SEARCH FSETID

@@ -1,0 +1,62 @@
+// Linux Container Framework: Linux environments in containers for the apps,
+// in the spirit of AVF (see docs/container-framework.md in TabP11).
+
+aidl_interface {
+    name: "org.linuxtabp11.linuxcontainer",
+    srcs: ["aidl/org/linuxtabp11/linuxcontainer/*.aidl"],
+    local_include_dir: "aidl",
+    unstable: true,
+    system_ext_specific: true,
+    backend: {
+        cpp: {
+            enabled: true,
+        },
+        java: {
+            enabled: true,
+            sdk_version: "system_current",
+        },
+        ndk: {
+            enabled: false,
+        },
+        rust: {
+            enabled: false,
+        },
+    },
+}
+
+cc_defaults {
+    name: "linuxcontainer_defaults",
+    system_ext_specific: true,
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wno-unused-parameter",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder",
+        "liblog",
+        "libutils",
+    ],
+    static_libs: [
+        "org.linuxtabp11.linuxcontainer-cpp",
+    ],
+}
+
+cc_binary {
+    name: "linuxcontainerd",
+    defaults: ["linuxcontainer_defaults"],
+    srcs: [
+        "daemon/main.cpp",
+        "daemon/runtime.cpp",
+        "daemon/service.cpp",
+    ],
+    init_rc: ["linuxcontainerd.rc"],
+}
+
+cc_binary {
+    name: "lcctl",
+    defaults: ["linuxcontainer_defaults"],
+    srcs: ["lcctl/lcctl.cpp"],
+}

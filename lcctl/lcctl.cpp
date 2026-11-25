@@ -1,0 +1,145 @@
+/*
+ * lcctl: command line client of linuxcontainerd, for tests from the adb shell.
+ *   lcctl list
+ *   lcctl state NAME | start NAME | stop NAME
+ *   lcctl shell NAME [USER]     login session on a pseudo-terminal, as a
+ *                               terminal app would do it
+ */
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
+
+#include <string>
+#include <vector>
+
+#include <binder/IServiceManager.h>
+#include <binder/ProcessState.h>
+#include <org/linuxtabp11/linuxcontainer/ILinuxContainerService.h>
+
+using ::android::sp;
+using ::android::binder::Status;
+using ::org::linuxtabp11::linuxcontainer::ContainerState;
+using ::org::linuxtabp11::linuxcontainer::ILinuxContainerService;
+using ::org::linuxtabp11::linuxcontainer::TerminalSession;
+
+namespace {
+
+volatile sig_atomic_t g_winch = 0;
+void OnWinch(int) { g_winch = 1; }
+
+int Check(const Status& s) {
+    if (s.isOk()) return 0;
+    fprintf(stderr, "lcctl: %s\n", s.toString8().c_str());
+    return 1;
+}
+
+void CopyWinsize(int pty) {
+    struct winsize ws;
+    if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0) ioctl(pty, TIOCSWINSZ, &ws);
+}
+
+/* Bridges this terminal to the pseudo-terminal until the session ends */
+int Shell(const sp<ILinuxContainerService>& svc, const std::string& name,
+          const std::string& user) {
+    struct winsize ws = {24, 80, 0, 0};
+    bool tty = isatty(STDIN_FILENO);
+    if (tty) ioctl(STDIN_FILENO, TIOCGWINSZ, &ws);
+
+    TerminalSession session;
+    if (int r = Check(svc->openTerminal(name, user, ws.ws_col, ws.ws_row, &session))) return r;
+    int pty = session.pty.get();
+
+    struct termios saved;
+    if (tty) {
+        tcgetattr(STDIN_FILENO, &saved);
+        struct termios raw = saved;
+        cfmakeraw(&raw);
+        tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+        signal(SIGWINCH, OnWinch);
+    }
+
+    char buf[8192];
+    /* At the end of the input the session goes on until it closes the terminal */
+    bool input = true;
+    for (;;) {
+        if (g_winch) {
+            g_winch = 0;
+            CopyWinsize(pty);
+        }
+        struct pollfd fds[2] = {{input ? STDIN_FILENO : -1, POLLIN, 0}, {pty, POLLIN, 0}};
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
+            ssize_t n = read(pty, buf, sizeof(buf));
+            if (n <= 0) break; /* EIO: the session closed the terminal */
+            if (write(STDOUT_FILENO, buf, n) < 0) break;
+        }
+        if (fds[0].revents & (POLLIN | POLLHUP)) {
+            ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+            if (n <= 0)
+                input = false;
+            else if (write(pty, buf, n) < 0)
+                break;
+        }
+    }
+    if (tty) tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+    return 0;
+}
+
+void Usage() {
+    fprintf(stderr,
+            "usage: lcctl list\n"
+            "       lcctl state|start|stop NAME\n"
+            "       lcctl shell NAME [USER]\n");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        Usage();
+        return 2;
+    }
+    android::ProcessState::self()->startThreadPool();
+    sp<ILinuxContainerService> svc = android::waitForService<ILinuxContainerService>(
+            android::String16("linuxcontainer"));
+    if (!svc) {
+        fprintf(stderr, "lcctl: linuxcontainer service not found\n");
+        return 1;
+    }
+
+    std::string cmd = argv[1];
+    if (cmd == "list") {
+        std::vector<std::string> names;
+        if (int r = Check(svc->listContainers(&names))) return r;
+        for (const auto& n : names) {
+            ContainerState st = ContainerState::STOPPED;
+            svc->getState(n, &st);
+            printf("%s\t%s\n", n.c_str(), toString(st).c_str());
+        }
+        return 0;
+    }
+    if (argc < 3) {
+        Usage();
+        return 2;
+    }
+    std::string name = argv[2];
+    if (cmd == "state") {
+        ContainerState st;
+        if (int r = Check(svc->getState(name, &st))) return r;
+        printf("%s\n", toString(st).c_str());
+        return 0;
+    }
+    if (cmd == "start") return Check(svc->start(name));
+    if (cmd == "stop") return Check(svc->stop(name));
+    if (cmd == "shell") return Shell(svc, name, argc > 3 ? argv[3] : "root");
+    Usage();
+    return 2;
+}

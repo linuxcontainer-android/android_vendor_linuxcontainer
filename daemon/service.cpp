@@ -1,0 +1,321 @@
+#include "service.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sched.h>
+#include <signal.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
+
+#include <cctype>
+#include <chrono>
+#include <cstring>
+#include <thread>
+
+#include <android-base/logging.h>
+#include <android-base/unique_fd.h>
+#include <binder/IPCThreadState.h>
+#include <binder/IServiceManager.h>
+#include <private/android_filesystem_config.h>
+
+namespace linuxcontainer {
+
+using ::android::base::unique_fd;
+using ::android::os::ParcelFileDescriptor;
+using ::org::linuxtabp11::linuxcontainer::ILinuxContainerService;
+
+namespace {
+
+constexpr char kPermission[] = "org.linuxtabp11.permission.MANAGE_LINUX_CONTAINERS";
+constexpr auto kStartTimeout = std::chrono::seconds(15);
+constexpr auto kStopTimeout = std::chrono::seconds(10);
+
+Status Error(int code, const std::string& msg) {
+    LOG(ERROR) << msg;
+    return Status::fromServiceSpecificError(code, msg.c_str());
+}
+
+/* Container names are directory names: no paths, no surprises */
+bool ValidName(const std::string& name) {
+    if (name.empty() || name.size() > 64 || name[0] == '.') return false;
+    for (char c : name)
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.')
+            return false;
+    return true;
+}
+
+bool ValidUser(const std::string& user) {
+    if (user.empty() || user.size() > 32 || user[0] == '-') return false;
+    for (char c : user)
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.')
+            return false;
+    return true;
+}
+
+/*
+ * fork() for a child that only executes: clone() with the given namespace
+ * flags and no stack, so the child of this multithreaded process runs no
+ * atfork handler. Between clone and exec it only uses async-signal-safe calls.
+ */
+pid_t CloneAndExec(unsigned long ns_flags, const char* exe, char* const argv[],
+                   const std::vector<int>& keep_fds) {
+    pid_t pid = static_cast<pid_t>(syscall(__NR_clone, ns_flags | SIGCHLD, 0, 0, 0, 0));
+    if (pid != 0) return pid;
+
+    sigset_t all;
+    sigemptyset(&all);
+    sigprocmask(SIG_SETMASK, &all, nullptr);
+    for (int fd : keep_fds) {
+        int flags = fcntl(fd, F_GETFD);
+        fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC);
+    }
+    static char* const kEnv[] = {const_cast<char*>("PATH=/system/bin"), nullptr};
+    execve(exe, argv, kEnv);
+    _exit(127);
+}
+
+}  // namespace
+
+LinuxContainerService::LinuxContainerService(std::string dir, std::string self_exe)
+    : dir_(std::move(dir)), self_exe_(std::move(self_exe)) {}
+
+Status LinuxContainerService::CheckCaller() {
+    uid_t uid = ::android::IPCThreadState::self()->getCallingUid();
+    if (uid == AID_ROOT) return Status::ok();
+    if (::android::checkCallingPermission(::android::String16(kPermission))) return Status::ok();
+    return Status::fromExceptionCode(Status::EX_SECURITY,
+                                     ("uid " + std::to_string(uid) + " lacks " + kPermission).c_str());
+}
+
+std::string LinuxContainerService::Rootfs(const std::string& name) const {
+    return dir_ + "/" + name + "/rootfs";
+}
+
+bool LinuxContainerService::Exists(const std::string& name) {
+    struct stat st;
+    return ValidName(name) && stat((Rootfs(name) + "/bin/sh").c_str(), &st) == 0;
+}
+
+void LinuxContainerService::SetState(const std::string& name, ContainerState state) {
+    containers_[name].state = state;
+    LOG(INFO) << name << ": " << toString(state);
+    Notify([&](const sp<ILinuxContainerCallback>& cb) { cb->onStateChanged(name, state); });
+}
+
+void LinuxContainerService::Notify(
+        const std::function<void(const sp<ILinuxContainerCallback>&)>& fn) {
+    for (auto it = callbacks_.begin(); it != callbacks_.end();) {
+        if (!::android::IInterface::asBinder(*it)->isBinderAlive()) {
+            it = callbacks_.erase(it);
+            continue;
+        }
+        fn(*it);
+        ++it;
+    }
+}
+
+Status LinuxContainerService::listContainers(std::vector<std::string>* names) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    names->clear();
+    std::unique_ptr<DIR, decltype(&closedir)> d(opendir(dir_.c_str()), closedir);
+    if (!d) return Status::ok();
+    while (struct dirent* e = readdir(d.get())) {
+        std::string name = e->d_name;
+        if (Exists(name)) names->push_back(name);
+    }
+    return Status::ok();
+}
+
+Status LinuxContainerService::getState(const std::string& name, ContainerState* state) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    std::lock_guard<std::mutex> l(mu_);
+    *state = containers_[name].state;
+    return Status::ok();
+}
+
+Status LinuxContainerService::start(const std::string& name) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+
+    std::lock_guard<std::mutex> l(mu_);
+    Container& c = containers_[name];
+    if (c.state == ContainerState::RUNNING) return Status::ok();
+    if (c.state != ContainerState::STOPPED && c.state != ContainerState::ERROR)
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE,
+                     name + " is " + toString(c.state));
+    SetState(name, ContainerState::STARTING);
+
+    int ready[2];
+    if (pipe2(ready, O_CLOEXEC) < 0) {
+        SetState(name, ContainerState::ERROR);
+        return Error(ILinuxContainerService::ERROR_START_FAILED, "pipe failed");
+    }
+    unique_fd ready_rd(ready[0]), ready_wr(ready[1]);
+
+    std::string rootfs = Rootfs(name);
+    std::string fd_arg = std::to_string(ready_wr.get());
+    char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
+                          rootfs.data(), const_cast<char*>(name.c_str()), fd_arg.data(), nullptr};
+    pid_t pid = CloneAndExec(CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWIPC,
+                             self_exe_.c_str(), argv, {ready_wr.get()});
+    if (pid < 0) {
+        SetState(name, ContainerState::ERROR);
+        return Error(ILinuxContainerService::ERROR_START_FAILED,
+                     std::string("clone: ") + strerror(errno));
+    }
+    ready_wr.reset();
+    c.init_pid = pid;
+
+    /* The init reports once the rootfs is set up, or exits */
+    struct pollfd pfd = {ready_rd.get(), POLLIN, 0};
+    char ok = 0;
+    int n = poll(&pfd, 1, std::chrono::milliseconds(kStartTimeout).count());
+    if (n <= 0 || read(ready_rd.get(), &ok, 1) != 1 || ok != 1) {
+        kill(pid, SIGKILL);
+        SetState(name, ContainerState::ERROR);
+        return Error(ILinuxContainerService::ERROR_START_FAILED,
+                     name + ": the container init failed (see logcat)");
+    }
+    SetState(name, ContainerState::RUNNING);
+    return Status::ok();
+}
+
+Status LinuxContainerService::stop(const std::string& name) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+
+    pid_t pid;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        Container& c = containers_[name];
+        if (c.state != ContainerState::RUNNING) return Status::ok();
+        pid = c.init_pid;
+        SetState(name, ContainerState::STOPPING);
+    }
+    kill(pid, SIGTERM);
+
+    /* The reaper sets STOPPED when the init exits; after a while, force it */
+    auto deadline = std::chrono::steady_clock::now() + kStopTimeout;
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (containers_[name].state == ContainerState::STOPPED) return Status::ok();
+        }
+        if (std::chrono::steady_clock::now() > deadline) {
+            kill(pid, SIGKILL);
+            deadline += kStopTimeout;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+
+Status LinuxContainerService::openTerminal(const std::string& name, const std::string& user,
+                                           int32_t cols, int32_t rows,
+                                           TerminalSession* session) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    if (!ValidUser(user))
+        return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, "invalid user " + user);
+
+    std::lock_guard<std::mutex> l(mu_);
+    Container& c = containers_[name];
+    if (c.state != ContainerState::RUNNING)
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
+
+    /* The pseudo-terminal lives in the devpts instance of the container */
+    std::string ptmx = "/proc/" + std::to_string(c.init_pid) + "/root/dev/pts/ptmx";
+    unique_fd master(open(ptmx.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC));
+    if (master < 0)
+        return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED,
+                     "open " + ptmx + ": " + strerror(errno));
+    int unlock = 0, ptn = -1;
+    if (ioctl(master.get(), TIOCSPTLCK, &unlock) < 0 || ioctl(master.get(), TIOCGPTN, &ptn) < 0)
+        return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, "pty setup failed");
+    struct winsize ws = {};
+    ws.ws_col = static_cast<unsigned short>(cols > 0 ? cols : 80);
+    ws.ws_row = static_cast<unsigned short>(rows > 0 ? rows : 24);
+    ioctl(master.get(), TIOCSWINSZ, &ws);
+
+    std::string pid_arg = std::to_string(c.init_pid), pts_arg = std::to_string(ptn);
+    std::string user_arg = user;
+    char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--attach"),
+                          pid_arg.data(), pts_arg.data(), user_arg.data(), nullptr};
+    pid_t pid = CloneAndExec(0, self_exe_.c_str(), argv, {});
+    if (pid < 0)
+        return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED,
+                     std::string("fork: ") + strerror(errno));
+
+    int id = next_session_++;
+    sessions_[pid] = id;
+    session->id = id;
+    session->pty = ParcelFileDescriptor(std::move(master));
+    LOG(INFO) << name << ": session " << id << " for " << user << " on pts " << ptn;
+    return Status::ok();
+}
+
+Status LinuxContainerService::registerCallback(const sp<ILinuxContainerCallback>& callback) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    std::lock_guard<std::mutex> l(mu_);
+    callbacks_.push_back(callback);
+    return Status::ok();
+}
+
+Status LinuxContainerService::unregisterCallback(const sp<ILinuxContainerCallback>& callback) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    std::lock_guard<std::mutex> l(mu_);
+    auto binder = ::android::IInterface::asBinder(callback);
+    std::erase_if(callbacks_, [&](const sp<ILinuxContainerCallback>& cb) {
+        return ::android::IInterface::asBinder(cb) == binder;
+    });
+    return Status::ok();
+}
+
+void LinuxContainerService::StartReaper() {
+    std::thread([this] { Reaper(); }).detach();
+}
+
+/* SIGCHLD is blocked in every thread of the daemon: it is taken here */
+void LinuxContainerService::Reaper() {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGCHLD);
+    for (;;) {
+        siginfo_t info;
+        if (sigwaitinfo(&set, &info) < 0) continue;
+        int status;
+        pid_t pid;
+        while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+            std::lock_guard<std::mutex> l(mu_);
+            if (auto s = sessions_.find(pid); s != sessions_.end()) {
+                int id = s->second;
+                sessions_.erase(s);
+                LOG(INFO) << "session " << id << " ended, status " << status;
+                Notify([&](const sp<ILinuxContainerCallback>& cb) {
+                    cb->onSessionEnded(id, status);
+                });
+                continue;
+            }
+            for (auto& [name, c] : containers_) {
+                if (c.init_pid != pid) continue;
+                c.init_pid = -1;
+                LOG(INFO) << name << ": init exited, status " << status;
+                if (c.state != ContainerState::STARTING)
+                    SetState(name, ContainerState::STOPPED);
+                break;
+            }
+        }
+    }
+}
+
+}  // namespace linuxcontainer
