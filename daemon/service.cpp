@@ -33,6 +33,7 @@ using ::org::linuxtabp11::linuxcontainer::ILinuxContainerService;
 namespace {
 
 constexpr char kPermission[] = "org.linuxtabp11.permission.MANAGE_LINUX_CONTAINERS";
+constexpr char kMountDir[] = "/mnt/linuxcontainer";
 constexpr auto kStartTimeout = std::chrono::seconds(15);
 constexpr auto kStopTimeout = std::chrono::seconds(10);
 
@@ -93,13 +94,19 @@ Status LinuxContainerService::CheckCaller() {
                                      ("uid " + std::to_string(uid) + " lacks " + kPermission).c_str());
 }
 
-std::string LinuxContainerService::Rootfs(const std::string& name) const {
-    return dir_ + "/" + name + "/rootfs";
+/* The root filesystem of a container: an ext4 image */
+std::string LinuxContainerService::Image(const std::string& name) const {
+    return dir_ + "/" + name + ".img";
+}
+
+/* Where its init mounts the image, in its own mount namespace only */
+std::string LinuxContainerService::MountPoint(const std::string& name) const {
+    return std::string(kMountDir) + "/" + name;
 }
 
 bool LinuxContainerService::Exists(const std::string& name) {
     struct stat st;
-    return ValidName(name) && stat((Rootfs(name) + "/bin/sh").c_str(), &st) == 0;
+    return ValidName(name) && stat(Image(name).c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
 void LinuxContainerService::SetState(const std::string& name, ContainerState state) {
@@ -126,7 +133,9 @@ Status LinuxContainerService::listContainers(std::vector<std::string>* names) {
     std::unique_ptr<DIR, decltype(&closedir)> d(opendir(dir_.c_str()), closedir);
     if (!d) return Status::ok();
     while (struct dirent* e = readdir(d.get())) {
-        std::string name = e->d_name;
+        std::string file = e->d_name;
+        if (file.size() <= 4 || file.compare(file.size() - 4, 4, ".img") != 0) continue;
+        std::string name = file.substr(0, file.size() - 4);
         if (Exists(name)) names->push_back(name);
     }
     return Status::ok();
@@ -161,10 +170,12 @@ Status LinuxContainerService::start(const std::string& name) {
     }
     unique_fd ready_rd(ready[0]), ready_wr(ready[1]);
 
-    std::string rootfs = Rootfs(name);
+    std::string image = Image(name), mount_point = MountPoint(name);
+    mkdir(kMountDir, 0755);
     std::string fd_arg = std::to_string(ready_wr.get());
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
-                          rootfs.data(), const_cast<char*>(name.c_str()), fd_arg.data(), nullptr};
+                          image.data(), mount_point.data(), const_cast<char*>(name.c_str()),
+                          fd_arg.data(), nullptr};
     pid_t pid = CloneAndExec(CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWIPC,
                              self_exe_.c_str(), argv, {ready_wr.get()});
     if (pid < 0) {

@@ -37,6 +37,7 @@ cc_defaults {
         "libbase",
         "libbinder",
         "liblog",
+        "libselinux",
         "libutils",
     ],
     static_libs: [

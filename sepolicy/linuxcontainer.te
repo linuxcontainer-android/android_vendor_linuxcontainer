@@ -1,0 +1,7 @@
+# Linux Container Framework: the programs of a Linux container (a Debian
+# root filesystem in /data/linuxcontainer), entered by linuxcontainerd with a
+# dyntransition.
+type linuxcontainer, domain, coredomain;
+
+# During development: the rules come from the denials, then enforcing
+permissive linuxcontainer;

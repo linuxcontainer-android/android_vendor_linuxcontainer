@@ -19,7 +19,7 @@ using ::org::linuxtabp11::linuxcontainer::TerminalSession;
 
 class LinuxContainerService : public BnLinuxContainerService {
   public:
-    /* dir: where the containers live, one directory each with its rootfs */
+    /* dir: where the containers live, an ext4 image NAME.img each */
     LinuxContainerService(std::string dir, std::string self_exe);
 
     /* Starts the thread reaping the processes of the daemon (SIGCHLD blocked) */
@@ -42,7 +42,8 @@ class LinuxContainerService : public BnLinuxContainerService {
 
     Status CheckCaller();
     bool Exists(const std::string& name);
-    std::string Rootfs(const std::string& name) const;
+    std::string Image(const std::string& name) const;
+    std::string MountPoint(const std::string& name) const;
     void SetState(const std::string& name, ContainerState state);  // mu_ held
     void Notify(const std::function<void(const sp<ILinuxContainerCallback>&)>& fn);
     void Reaper();

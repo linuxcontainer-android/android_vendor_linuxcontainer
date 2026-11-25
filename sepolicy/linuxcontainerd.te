@@ -1,0 +1,20 @@
+# Linux Container Framework: linuxcontainerd, the container service
+# (container/ in the device tree). It runs as root: namespaces, mounts,
+# pivot_root and pseudo-terminals of the containers. Its re-executions as the
+# PID 1 of a container (--init) and as the entry of a terminal session
+# (--attach) stay in this domain.
+type linuxcontainerd, domain, coredomain;
+type linuxcontainerd_exec, system_file_type, exec_type, file_type;
+
+init_daemon_domain(linuxcontainerd)
+binder_use(linuxcontainerd)
+add_service(linuxcontainerd, linuxcontainer_service)
+
+# The programs of a container run in linuxcontainer. Android allows entering
+# a domain only through system (or vendor) executables, so the session moves
+# there itself (setcon) right before executing the login of the container.
+allow linuxcontainerd self:process setcurrent;
+allow linuxcontainerd linuxcontainer:process dyntransition;
+
+# During development: the rules come from the denials, then enforcing
+permissive linuxcontainerd;

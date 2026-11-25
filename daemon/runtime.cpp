@@ -3,10 +3,11 @@
  * daemon (multithreaded, Binder) only clones and executes itself again: these
  * modes start single-threaded, where mounts, pivot_root and setns are safe.
  *
- *   linuxcontainerd --init ROOTFS HOSTNAME READY_FD
+ *   linuxcontainerd --init IMAGE MOUNTPOINT HOSTNAME READY_FD
  *       PID 1 of a new container, cloned in new mount, PID, UTS and IPC
- *       namespaces: sets up the root filesystem, pivots into it, reports on
- *       READY_FD and reaps processes until SIGTERM.
+ *       namespaces: mounts the ext4 image of the root filesystem on
+ *       MOUNTPOINT (in its own mount namespace only), sets it up, pivots into
+ *       it, reports on READY_FD and reaps processes until SIGTERM.
  *   linuxcontainerd --attach INIT_PID PTS USER
  *       Enters the namespaces of the container of INIT_PID and starts a login
  *       session for USER on /dev/pts/PTS of the container; exits with it.
@@ -32,7 +33,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <android/log.h>
 #include <linux/capability.h>
+#include <linux/loop.h>
+#include <selinux/selinux.h>
 
 #include <string>
 
@@ -41,13 +45,15 @@ namespace linuxcontainer {
 namespace {
 
 void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+/* To logcat, and to stderr (the terminal, for the errors of a session) */
 void Log(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "linuxcontainerd: ");
-    vfprintf(stderr, fmt, ap);
-    fprintf(stderr, "\n");
+    char msg[512];
+    vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
+    __android_log_write(ANDROID_LOG_ERROR, "linuxcontainerd", msg);
+    fprintf(stderr, "linuxcontainerd: %s\n", msg);
 }
 
 bool MountOrLog(const char* src, const std::string& dst, const char* type,
@@ -89,15 +95,84 @@ void DropHostCapabilities() {
     for (int cap : kDrop) prctl(PR_CAPBSET_DROP, cap, 0, 0, 0);
 }
 
-bool SetupRootfs(const std::string& root, const std::string& hostname) {
+/*
+ * A loop device on the image, released by the kernel once the filesystem on
+ * it is unmounted (when the mount namespace of the container goes away).
+ * Returns its path and an open descriptor, to close after mounting it: with
+ * autoclear, the last close before the mount would release it.
+ */
+std::string AttachLoop(const std::string& image, int* loop_fd) {
+    int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    if (ctl < 0) {
+        Log("open /dev/loop-control: %s", strerror(errno));
+        return "";
+    }
+    int n = ioctl(ctl, LOOP_CTL_GET_FREE);
+    close(ctl);
+    if (n < 0) {
+        Log("LOOP_CTL_GET_FREE: %s", strerror(errno));
+        return "";
+    }
+    /* ueventd creates the node of a new loop device */
+    std::string dev = "/dev/block/loop" + std::to_string(n);
+    int loop = -1;
+    for (int i = 0; i < 50 && loop < 0; i++) {
+        loop = open(dev.c_str(), O_RDWR | O_CLOEXEC);
+        if (loop < 0) usleep(20 * 1000);
+    }
+    int file = open(image.c_str(), O_RDWR | O_CLOEXEC);
+    if (loop < 0 || file < 0) {
+        Log("open %s / %s: %s", dev.c_str(), image.c_str(), strerror(errno));
+        if (loop >= 0) close(loop);
+        if (file >= 0) close(file);
+        return "";
+    }
+    struct loop_config config = {};
+    config.fd = static_cast<__u32>(file);
+    /* No direct I/O: it fails on the inline-encrypted files of /data */
+    config.info.lo_flags = LO_FLAGS_AUTOCLEAR;
+    int rc = ioctl(loop, LOOP_CONFIGURE, &config);
+    close(file);
+    if (rc < 0) {
+        Log("LOOP_CONFIGURE %s: %s", dev.c_str(), strerror(errno));
+        close(loop);
+        return "";
+    }
+    *loop_fd = loop;
+    return dev;
+}
+
+bool SetupRootfs(const std::string& image, const std::string& root,
+                 const std::string& hostname) {
     /* Nothing of what follows may leak back into the namespace of Android */
     if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return false;
+
     /*
-     * pivot_root needs the root to be a mount point; /data is nosuid, and the
-     * container needs setuid programs (su, sudo): on this bind only
+     * The root filesystem is an ext4 image: Android lets no system domain
+     * execute files from /data, while the files of a filesystem mounted with
+     * context= have the executable type of the containers
      */
-    if (!MountOrLog(root.c_str(), root, nullptr, MS_BIND | MS_REC)) return false;
-    if (!MountOrLog(nullptr, root, nullptr, MS_BIND | MS_REMOUNT | MS_NODEV)) return false;
+    int loop_fd = -1;
+    std::string loop = AttachLoop(image, &loop_fd);
+    if (loop.empty()) return false;
+    mkdir(root.c_str(), 0755);
+    /*
+     * A policy without the type (a daemon newer than the SELinux policy, in
+     * development) refuses the option: then the files keep their own labels
+     */
+    static const char kContext[] = "context=u:object_r:linuxcontainer_file:s0";
+    const unsigned long kFlags = MS_NODEV | MS_NOATIME;
+    bool selinux = is_selinux_enabled() > 0;
+    if (mount(loop.c_str(), root.c_str(), "ext4", kFlags, selinux ? kContext : nullptr) < 0) {
+        if (!selinux || errno != EINVAL ||
+            mount(loop.c_str(), root.c_str(), "ext4", kFlags, nullptr) < 0) {
+            Log("mount %s on %s: %s", loop.c_str(), root.c_str(), strerror(errno));
+            close(loop_fd);
+            return false;
+        }
+        Log("linuxcontainer_file not in the SELinux policy: image mounted with its own labels");
+    }
+    close(loop_fd);
 
     const unsigned long kNoExec = MS_NOSUID | MS_NODEV | MS_NOEXEC;
     MountOrLog("proc", root + "/proc", "proc", kNoExec);
@@ -187,19 +262,20 @@ void NoopHandler(int) {}
 }  // namespace
 
 int RunContainerInit(int argc, char** argv) {
-    if (argc != 5) {
-        Log("usage: --init ROOTFS HOSTNAME READY_FD");
+    if (argc != 6) {
+        Log("usage: --init IMAGE MOUNTPOINT HOSTNAME READY_FD");
         return 2;
     }
-    const std::string root = argv[2];
-    const std::string hostname = argv[3];
-    int ready_fd = atoi(argv[4]);
+    const std::string image = argv[2];
+    const std::string root = argv[3];
+    const std::string hostname = argv[4];
+    int ready_fd = atoi(argv[5]);
 
     if (getpid() != 1) {
         Log("--init must run as PID 1 of a new PID namespace");
         return 2;
     }
-    if (!SetupRootfs(root, hostname)) return 1;
+    if (!SetupRootfs(image, root, hostname)) return 1;
     DropHostCapabilities();
 
     /* Its stdio was the daemon's: nothing more to say there */
@@ -274,6 +350,19 @@ int RunAttach(int argc, char** argv) {
         dup2(tty, 2);
         if (tty > 2) close(tty);
         DropHostCapabilities();
+
+        /*
+         * The programs of the container run in their own domain: Android lets
+         * no domain be entered through them, so the session moves there now
+         */
+        if (is_selinux_enabled() > 0 && setcon("u:r:linuxcontainer:s0") < 0) {
+            /* EINVAL: a policy without the domain, in development */
+            if (errno != EINVAL) {
+                Log("setcon linuxcontainer: %s", strerror(errno));
+                _exit(1);
+            }
+            Log("linuxcontainer not in the SELinux policy: session in the daemon's domain");
+        }
 
         clearenv();
         setenv("TERM", "xterm-256color", 1);
