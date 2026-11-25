@@ -1,0 +1,2 @@
+ro.linuxcontainer.supported    u:object_r:linuxcontainer_prop:s0 exact bool
+persist.linuxcontainer.enabled u:object_r:linuxcontainer_prop:s0 exact bool

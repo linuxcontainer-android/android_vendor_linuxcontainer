@@ -1,0 +1,6 @@
+# The Linux Container Framework: ro.linuxcontainer.supported (the device has
+# it) and persist.linuxcontainer.enabled (it is on: its service runs), set by
+# Settings in the developer options
+system_internal_prop(linuxcontainer_prop)
+get_prop(system_app, linuxcontainer_prop)
+set_prop(system_app, linuxcontainer_prop)

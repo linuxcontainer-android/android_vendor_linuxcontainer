@@ -1,4 +1,5 @@
-# Linux Container Framework: the container service
+# Linux Container Framework: the container service, on while
+# persist.linuxcontainer.enabled is true (Settings, developer options)
 on post-fs-data
     mkdir /data/linuxcontainer 0700 root root
     mkdir /mnt/linuxcontainer 0755 root root
@@ -7,3 +8,13 @@ service linuxcontainerd /system_ext/bin/linuxcontainerd
     class main
     user root
     group root
+    disabled
+
+on property:persist.linuxcontainer.enabled=true
+    start linuxcontainerd
+
+# The containers live in cgroups of their own, outside the service: killing
+# the service leaves them, the parent cgroup kills them all
+on property:persist.linuxcontainer.enabled=false
+    stop linuxcontainerd
+    write /sys/fs/cgroup/linuxcontainer/cgroup.kill 1

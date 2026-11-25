@@ -13,6 +13,7 @@
  */
 #include "cgroup.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -76,7 +77,16 @@ bool SetupCgroupRoot() {
         PLOG(ERROR) << "cgroup: mkdir " << kRoot;
         return false;
     }
-    return Write(std::string(kRoot) + "/cgroup.subtree_control", "+memory +pids");
+    if (!Write(std::string(kRoot) + "/cgroup.subtree_control", "+memory +pids")) return false;
+
+    /* Containers left by a previous daemon (killed, or the framework turned off) */
+    if (DIR* dir = opendir(kRoot)) {
+        while (struct dirent* e = readdir(dir)) {
+            if (e->d_type == DT_DIR && e->d_name[0] != '.') RemoveCgroup(e->d_name);
+        }
+        closedir(dir);
+    }
+    return true;
 }
 
 unique_fd CreateCgroup(const std::string& name) {
