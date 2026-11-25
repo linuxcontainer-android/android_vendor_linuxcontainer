@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="app_name">Terminal</string>
+    <string name="permission_label">manage Linux containers</string>
+    <string name="permission_description">Allows the app to start and stop Linux containers and to open terminal sessions in them.</string>
+    <string name="containers_off">Linux containers are off.\nTurn them on in Settings › System › Developer options › Linux containers.</string>
+    <string name="no_container">No Linux container is installed.</string>
+    <string name="starting">Starting <xliff:g id="name">%1$s</xliff:g>…</string>
+    <string name="error">Cannot open the terminal:\n<xliff:g id="error">%1$s</xliff:g></string>
+</resources>

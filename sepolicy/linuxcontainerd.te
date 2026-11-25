@@ -84,3 +84,13 @@ allow linuxcontainerd cgroup_v2:dir create_dir_perms;
 allow linuxcontainerd cgroup_v2:file rw_file_perms;
 # The limits are a share of the RAM
 allow linuxcontainerd proc_meminfo:file r_file_perms;
+
+# The apps of the framework (the Terminal, a privileged app): Binder both
+# ways (callbacks), and the master side of the pseudo-terminals they get.
+# The service checks MANAGE_LINUX_CONTAINERS on every call.
+allow priv_app linuxcontainer_service:service_manager find;
+binder_call(priv_app, linuxcontainerd)
+binder_call(linuxcontainerd, priv_app)
+allow priv_app linuxcontainerd:fd use;
+allow priv_app devpts:chr_file { read write getattr ioctl };
+allowxperm priv_app devpts:chr_file ioctl { unpriv_tty_ioctls TIOCSWINSZ };

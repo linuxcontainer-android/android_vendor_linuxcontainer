@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<permissions>
+    <privapp-permissions package="org.linuxtabp11.linuxcontainer.terminal">
+        <permission name="org.linuxtabp11.permission.MANAGE_LINUX_CONTAINERS" />
+    </privapp-permissions>
+</permissions>
