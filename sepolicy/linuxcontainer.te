@@ -82,3 +82,13 @@ allow linuxcontainer self:{ tcp_socket udp_socket rawip_socket } create_socket_p
 allow linuxcontainer self:icmp_socket create_socket_perms_no_ioctl;
 allow linuxcontainer node:{ tcp_socket udp_socket } node_bind;
 allow linuxcontainer port:{ tcp_socket udp_socket } name_bind;
+
+# Development tools: JIT compilers (LuaJIT in neovim, Node, Java, Python's)
+allow linuxcontainer self:process execmem;
+allow linuxcontainer proc_overcommit_memory:file r_file_perms;
+r_dir_file(linuxcontainer, sysfs_zram)
+allow linuxcontainer device:chr_file getattr;
+# Probed, optional: io_uring (libuv falls back to the usual system calls),
+# unlabeled /proc and /sys files (huge pages)
+dontaudit linuxcontainer self:io_uring allowed;
+dontaudit linuxcontainer { unlabeled sysfs }:file r_file_perms;
