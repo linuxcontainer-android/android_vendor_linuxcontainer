@@ -49,10 +49,21 @@ android_app {
     jni_libs: ["liblinuxterminal_jni"],
     // In the APK: an update installed with adb finds it too
     use_embedded_native_libs: true,
-    required: ["privapp-permissions-linuxterminal.xml"],
+    required: [
+        "default-permissions-linuxterminal.xml",
+        "privapp-permissions-linuxterminal.xml",
+    ],
     optimize: {
         enabled: false,
     },
+}
+
+// Notifications granted: the one of the running sessions
+prebuilt_etc {
+    name: "default-permissions-linuxterminal.xml",
+    src: "etc/default-permissions-linuxterminal.xml",
+    sub_dir: "default-permissions",
+    system_ext_specific: true,
 }
 
 prebuilt_etc {

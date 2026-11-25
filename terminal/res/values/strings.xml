@@ -6,6 +6,16 @@
     <string name="permission_description">Allows the app to start and stop Linux containers and to open terminal sessions in them.</string>
     <string name="containers_off">Linux containers are off.\nTurn them on in Settings › System › Developer options › Linux containers.</string>
     <string name="no_container">No Linux container is installed.</string>
-    <string name="starting">Starting <xliff:g id="name">%1$s</xliff:g>…</string>
+    <string name="starting">Starting the container…</string>
+    <string name="new_tab">New tab</string>
+    <string name="new_window">New window</string>
+    <string name="close_tab">Close tab</string>
+    <string name="exit">Exit</string>
+    <string name="channel_sessions">Terminal sessions</string>
+    <plurals name="sessions_running">
+        <item quantity="one"><xliff:g id="count">%d</xliff:g> Linux terminal session</item>
+        <item quantity="other"><xliff:g id="count">%d</xliff:g> Linux terminal sessions</item>
+    </plurals>
+    <string name="fgs_purpose">Keeps the terminal sessions of the Linux containers running</string>
     <string name="error">Cannot open the terminal:\n<xliff:g id="error">%1$s</xliff:g></string>
 </resources>

@@ -3,14 +3,14 @@
 package org.linuxtabp11.linuxcontainer.terminal;
 
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.os.ServiceManager;
-import android.os.ServiceSpecificException;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -20,49 +20,87 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
-import com.termux.terminal.TerminalSessionClient;
 import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
 
-import org.linuxtabp11.linuxcontainer.ContainerState;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
-
-import java.util.Arrays;
+import java.util.List;
 
 /**
- * A terminal on a container of the Linux Container Framework: a login session
- * (linuxcontainerd opens it, and gives the master side of its pseudo-terminal)
- * shown in the terminal view of Termux. Starts the container if it is not
- * running; the session ends with the activity.
+ * A window of terminals on the containers of the Linux Container Framework:
+ * one tab per login session (linuxcontainerd opens it, the Termux view shows
+ * it). The sessions live in {@link SessionService}, and survive the window;
+ * more windows can be opened, each with its own tabs.
  */
 public class TerminalActivity extends Activity
-        implements TerminalViewClient, TerminalSessionClient {
+        implements TerminalViewClient, SessionService.Listener {
     private static final String TAG = "LinuxTerminal";
-    private static final String SERVICE = "linuxcontainer";
-    private static final String DEFAULT_CONTAINER = "debian";
-    private static final String USER = "user";
-    private static final int TRANSCRIPT_ROWS = 2000;
+    static final String EXTRA_WINDOW = "org.linuxtabp11.linuxcontainer.terminal.WINDOW";
     private static final int MIN_FONT_SP = 6;
     private static final int MAX_FONT_SP = 40;
+    private static final int TAB_COLOR = 0xFF212121;
+    private static final int TAB_SELECTED_COLOR = 0xFF37474F;
 
     private TerminalView mTerminalView;
     private TextView mMessage;
     private ExtraKeysBar mExtraKeys;
-    private TerminalSession mSession;
+    private LinearLayout mTabs;
     private float mFontSp = 14;
+
+    private int mWindow;
+    private SessionService mService;
+    private TerminalSession mCurrent;
+    /* A session is being opened: no tabs is not a reason to close */
+    private boolean mOpening;
+
+    private final ServiceConnection mConnection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder binder) {
+            mService = ((SessionService.LocalBinder) binder).getService();
+            mService.addListener(TerminalActivity.this);
+            if (mService.sessionsOf(mWindow).isEmpty()) {
+                newTab();
+            } else {
+                onSessionsChanged();
+            }
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            mService = null;
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        mWindow = savedInstanceState != null
+                ? savedInstanceState.getInt(EXTRA_WINDOW)
+                : getIntent().getIntExtra(EXTRA_WINDOW, SessionService.MAIN_WINDOW);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.BLACK);
+
+        /* Tabs, then "new tab" and "new window" */
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(TAB_COLOR);
+        HorizontalScrollView tabsScroll = new HorizontalScrollView(this);
+        tabsScroll.setHorizontalScrollBarEnabled(false);
+        mTabs = new LinearLayout(this);
+        mTabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabsScroll.addView(mTabs);
+        bar.addView(tabsScroll, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        barButton(bar, "+", R.string.new_tab, v -> newTab());
+        barButton(bar, "⧉", R.string.new_window, v -> newWindow());
+        root.addView(bar);
+
         FrameLayout screen = new FrameLayout(this);
         root.addView(screen, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -78,11 +116,13 @@ public class TerminalActivity extends Activity
         mMessage.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         mMessage.setVisibility(View.GONE);
         screen.addView(mMessage);
+
         /* The keys the soft keyboard lacks: shown with it, not with a hardware keyboard */
         mExtraKeys = new ExtraKeysBar(this, mTerminalView);
         mExtraKeys.setVisibility(View.GONE);
         root.addView(mExtraKeys, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         /* Edge to edge: keep the terminal out of the bars and the keyboard */
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets i = insets.getInsets(
@@ -96,59 +136,111 @@ public class TerminalActivity extends Activity
         setContentView(root);
         mTerminalView.requestFocus();
 
-        IBinder binder = ServiceManager.checkService(SERVICE);
-        if (binder == null) {
-            showMessage(getString(R.string.containers_off));
-            return;
-        }
-        ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
-        new Thread(() -> connect(service), "LinuxTerminalConnect").start();
+        bindService(new Intent(this, SessionService.class), mConnection,
+                Context.BIND_AUTO_CREATE);
     }
 
-    /* Off the main thread: starting a container takes a moment */
-    private void connect(ILinuxContainerService service) {
-        try {
-            String[] names = service.listContainers();
-            if (names.length == 0) {
-                showMessage(getString(R.string.no_container));
-                return;
-            }
-            String name = Arrays.asList(names).contains(DEFAULT_CONTAINER)
-                    ? DEFAULT_CONTAINER : names[0];
-            if (service.getState(name) != ContainerState.RUNNING) {
-                showMessage(getString(R.string.starting, name));
-                service.start(name);
-            }
-            org.linuxtabp11.linuxcontainer.TerminalSession ts =
-                    service.openTerminal(name, USER, 80, 24);
-            runOnUiThread(() -> attach(name, ts));
-        } catch (ServiceSpecificException e) {
-            Log.e(TAG, "connect", e);
-            showMessage(getString(R.string.error, e.getMessage()));
-        } catch (Exception e) {
-            Log.e(TAG, "connect", e);
-            showMessage(getString(R.string.error, e.toString()));
-        }
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(EXTRA_WINDOW, mWindow);
     }
 
-    private void attach(String name, org.linuxtabp11.linuxcontainer.TerminalSession ts) {
-        if (isDestroyed()) {
-            new ContainerPty(ts.pty).close();
-            return;
+    @Override
+    protected void onDestroy() {
+        if (mService != null) {
+            mService.removeListener(this);
+            /* Closed for good: its tabs go to the main window */
+            if (isFinishing()) mService.windowClosed(mWindow);
         }
+        unbindService(mConnection);
+        super.onDestroy();
+    }
+
+    private void newTab() {
+        if (mService == null) return;
+        mOpening = true;
+        if (mCurrent == null) showMessage(getString(R.string.starting));
+        mService.openSession(mWindow);
+    }
+
+    private void newWindow() {
+        if (mService == null) return;
+        startActivity(new Intent(this, TerminalActivity.class)
+                .putExtra(EXTRA_WINDOW, mService.newWindowId())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+                        | Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
+    }
+
+    private void select(TerminalSession session) {
+        mCurrent = session;
         mMessage.setVisibility(View.GONE);
-        mSession = new TerminalSession(new ContainerPty(ts.pty), TRANSCRIPT_ROWS, this);
-        mSession.mSessionName = name;
-        mTerminalView.attachSession(mSession);
+        mTerminalView.attachSession(session);
         mTerminalView.requestFocus();
-        showKeyboard();
+        refreshTabs();
+    }
+
+    private void refreshTabs() {
+        mTabs.removeAllViews();
+        if (mService == null) return;
+        List<TerminalSession> sessions = mService.sessionsOf(mWindow);
+        for (int i = 0; i < sessions.size(); i++) {
+            TerminalSession s = sessions.get(i);
+            String title = s.getTitle();
+            if (title == null || title.isEmpty()) title = s.mSessionName + " " + (i + 1);
+            mTabs.addView(tab(s, title));
+        }
+        if (mCurrent != null) {
+            String title = mCurrent.getTitle();
+            setTitle(title != null && !title.isEmpty() ? title : getString(R.string.app_name));
+        }
+    }
+
+    private View tab(TerminalSession session, String title) {
+        LinearLayout tab = new LinearLayout(this);
+        tab.setOrientation(LinearLayout.HORIZONTAL);
+        tab.setGravity(Gravity.CENTER_VERTICAL);
+        tab.setBackgroundColor(session == mCurrent ? TAB_SELECTED_COLOR : TAB_COLOR);
+        tab.setPadding(dp(12), 0, dp(4), 0);
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextColor(Color.WHITE);
+        label.setSingleLine(true);
+        label.setMaxWidth(dp(220));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tab.addView(label);
+        TextView close = new TextView(this);
+        close.setText("×");
+        close.setTextColor(0xFFB0BEC5);
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        close.setPadding(dp(10), 0, dp(8), 0);
+        close.setContentDescription(getString(R.string.close_tab));
+        close.setOnClickListener(v -> mService.closeSession(session));
+        tab.addView(close);
+        tab.setMinimumHeight(dp(40));
+        tab.setOnClickListener(v -> select(session));
+        tab.setFocusable(false);
+        return tab;
+    }
+
+    private void barButton(LinearLayout bar, String text, int description,
+            View.OnClickListener onClick) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        b.setGravity(Gravity.CENTER);
+        b.setMinWidth(dp(48));
+        b.setMinHeight(dp(40));
+        b.setContentDescription(getString(description));
+        b.setFocusable(false);
+        b.setOnClickListener(onClick);
+        bar.addView(b);
     }
 
     private void showMessage(String text) {
-        runOnUiThread(() -> {
-            mMessage.setText(text);
-            mMessage.setVisibility(View.VISIBLE);
-        });
+        mMessage.setText(text);
+        mMessage.setVisibility(View.VISIBLE);
     }
 
     private void showKeyboard() {
@@ -160,10 +252,48 @@ public class TerminalActivity extends Activity
                 TypedValue.COMPLEX_UNIT_SP, mFontSp, getResources().getDisplayMetrics())));
     }
 
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
+
+    /* SessionService.Listener */
+
     @Override
-    protected void onDestroy() {
-        if (mSession != null) mSession.finishIfRunning();
-        super.onDestroy();
+    public void onSessionsChanged() {
+        if (mService == null) return;
+        List<TerminalSession> sessions = mService.sessionsOf(mWindow);
+        if (sessions.isEmpty()) {
+            mCurrent = null;
+            refreshTabs();
+            if (!mOpening) finish();
+            return;
+        }
+        if (mOpening && (mCurrent == null || !sessions.contains(mCurrent)
+                || sessions.get(sessions.size() - 1) != mCurrent)) {
+            /* The new tab is the last one: show it */
+            mOpening = false;
+            select(sessions.get(sessions.size() - 1));
+            showKeyboard();
+            return;
+        }
+        if (mCurrent == null || !sessions.contains(mCurrent)) {
+            select(sessions.get(sessions.size() - 1));
+            return;
+        }
+        refreshTabs();
+    }
+
+    @Override
+    public void onTextChanged(TerminalSession session) {
+        if (session == mCurrent) mTerminalView.onScreenUpdated();
+    }
+
+    @Override
+    public void onSessionStartFailed(String message) {
+        mOpening = false;
+        if (mCurrent == null) showMessage(message);
+        else Log.w(TAG, message);
     }
 
     /* TerminalViewClient */
@@ -251,58 +381,6 @@ public class TerminalActivity extends Activity
     @Override
     public void onEmulatorSet() {
     }
-
-    /* TerminalSessionClient */
-
-    @Override
-    public void onTextChanged(TerminalSession changedSession) {
-        mTerminalView.onScreenUpdated();
-    }
-
-    @Override
-    public void onTitleChanged(TerminalSession changedSession) {
-        String title = changedSession.getTitle();
-        if (title != null) setTitle(title);
-    }
-
-    @Override
-    public void onSessionFinished(TerminalSession finishedSession) {
-        finish();
-    }
-
-    @Override
-    public void onCopyTextToClipboard(TerminalSession session, String text) {
-        getSystemService(ClipboardManager.class)
-                .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text));
-    }
-
-    @Override
-    public void onPasteTextFromClipboard(TerminalSession session) {
-        ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0 || mSession == null) return;
-        CharSequence text = clip.getItemAt(0).coerceToText(this);
-        if (text != null) mSession.getEmulator().paste(text.toString());
-    }
-
-    @Override
-    public void onBell(TerminalSession session) {
-    }
-
-    @Override
-    public void onColorsChanged(TerminalSession session) {
-        mTerminalView.invalidate();
-    }
-
-    @Override
-    public void onTerminalCursorStateChange(boolean state) {
-    }
-
-    @Override
-    public Integer getTerminalCursorStyle() {
-        return TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE;
-    }
-
-    /* Logging, for both clients */
 
     @Override
     public void logError(String tag, String message) {

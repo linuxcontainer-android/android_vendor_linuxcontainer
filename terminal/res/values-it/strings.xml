@@ -6,6 +6,16 @@
     <string name="permission_description">Consente all\'app di avviare e fermare i container Linux e di aprirvi sessioni di terminale.</string>
     <string name="containers_off">I container Linux sono disattivati.\nAttivali in Impostazioni › Sistema › Opzioni sviluppatore › Container Linux.</string>
     <string name="no_container">Nessun container Linux installato.</string>
-    <string name="starting">Avvio di <xliff:g id="name">%1$s</xliff:g>…</string>
+    <string name="starting">Avvio del container…</string>
+    <string name="new_tab">Nuova scheda</string>
+    <string name="new_window">Nuova finestra</string>
+    <string name="close_tab">Chiudi scheda</string>
+    <string name="exit">Esci</string>
+    <string name="channel_sessions">Sessioni del terminale</string>
+    <plurals name="sessions_running">
+        <item quantity="one"><xliff:g id="count">%d</xliff:g> sessione di terminale Linux</item>
+        <item quantity="other"><xliff:g id="count">%d</xliff:g> sessioni di terminale Linux</item>
+    </plurals>
+    <string name="fgs_purpose">Mantiene attive le sessioni di terminale dei container Linux</string>
     <string name="error">Impossibile aprire il terminale:\n<xliff:g id="error">%1$s</xliff:g></string>
 </resources>

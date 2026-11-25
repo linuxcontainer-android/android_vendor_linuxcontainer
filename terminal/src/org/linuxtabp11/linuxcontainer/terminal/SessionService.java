@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package org.linuxtabp11.linuxcontainer.terminal;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Binder;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.ServiceManager;
+import android.util.Log;
+
+import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TerminalSessionClient;
+
+import org.linuxtabp11.linuxcontainer.ContainerState;
+import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Keeps the terminal sessions while they run, whatever happens to the windows
+ * (a foreground service, with a notification while there are sessions). Each
+ * session belongs to a window (its tabs); the sessions of a window that is
+ * closed go to the main one. Session events go to the windows.
+ */
+public class SessionService extends Service implements TerminalSessionClient {
+    private static final String TAG = "LinuxTerminal";
+    private static final String SERVICE = "linuxcontainer";
+    private static final String DEFAULT_CONTAINER = "debian";
+    private static final String USER = "user";
+    private static final int TRANSCRIPT_ROWS = 2000;
+    private static final String CHANNEL = "sessions";
+    private static final int NOTIFICATION_ID = 1;
+    static final String ACTION_EXIT = "org.linuxtabp11.linuxcontainer.terminal.EXIT";
+    static final int MAIN_WINDOW = 0;
+
+    /** What a window hears about the sessions. Main thread. */
+    interface Listener {
+        void onSessionsChanged();
+
+        void onTextChanged(TerminalSession session);
+
+        void onSessionStartFailed(String message);
+    }
+
+    /** A session and the window whose tab it is. */
+    static final class Entry {
+        final TerminalSession session;
+        final String container;
+        int window;
+
+        Entry(TerminalSession session, String container, int window) {
+            this.session = session;
+            this.container = container;
+            this.window = window;
+        }
+    }
+
+    final class LocalBinder extends Binder {
+        SessionService getService() {
+            return SessionService.this;
+        }
+    }
+
+    private final IBinder mBinder = new LocalBinder();
+    private final Handler mMain = new Handler(Looper.getMainLooper());
+    private final List<Entry> mEntries = new ArrayList<>();
+    private final List<Listener> mListeners = new CopyOnWriteArrayList<>();
+    private int mNextWindow = MAIN_WINDOW + 1;
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return mBinder;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_EXIT.equals(intent.getAction())) {
+            for (Entry e : new ArrayList<>(mEntries)) e.session.finishIfRunning();
+            mEntries.clear();
+            notifyChanged();
+            updateForeground();
+        }
+        return START_NOT_STICKY;
+    }
+
+    void addListener(Listener l) {
+        mListeners.add(l);
+    }
+
+    void removeListener(Listener l) {
+        mListeners.remove(l);
+    }
+
+    int newWindowId() {
+        return mNextWindow++;
+    }
+
+    /** The sessions (tabs) of a window, in order. */
+    List<TerminalSession> sessionsOf(int window) {
+        List<TerminalSession> list = new ArrayList<>();
+        for (Entry e : mEntries) if (e.window == window) list.add(e.session);
+        return list;
+    }
+
+    /** A window closed for good: its tabs go to the main window. */
+    void windowClosed(int window) {
+        if (window == MAIN_WINDOW) return;
+        for (Entry e : mEntries) if (e.window == window) e.window = MAIN_WINDOW;
+        notifyChanged();
+    }
+
+    /** Opens a new session for WINDOW, starting the container if needed. */
+    void openSession(int window) {
+        new Thread(() -> {
+            try {
+                IBinder binder = ServiceManager.checkService(SERVICE);
+                if (binder == null) {
+                    failed(getString(R.string.containers_off));
+                    return;
+                }
+                ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
+                String[] names = service.listContainers();
+                if (names.length == 0) {
+                    failed(getString(R.string.no_container));
+                    return;
+                }
+                String name = Arrays.asList(names).contains(DEFAULT_CONTAINER)
+                        ? DEFAULT_CONTAINER : names[0];
+                if (service.getState(name) != ContainerState.RUNNING) service.start(name);
+                org.linuxtabp11.linuxcontainer.TerminalSession ts =
+                        service.openTerminal(name, USER, 80, 24);
+                mMain.post(() -> {
+                    TerminalSession s = new TerminalSession(
+                            new ContainerPty(ts.pty), TRANSCRIPT_ROWS, this);
+                    s.mSessionName = name;
+                    mEntries.add(new Entry(s, name, window));
+                    updateForeground();
+                    notifyChanged();
+                });
+            } catch (Exception e) {
+                Log.e(TAG, "openSession", e);
+                failed(getString(R.string.error, e.getMessage()));
+            }
+        }, "LinuxTerminalOpen").start();
+    }
+
+    /** Ends a session (closing its tab): hangs up its terminal. */
+    void closeSession(TerminalSession session) {
+        session.finishIfRunning();
+        remove(session);
+    }
+
+    private void remove(TerminalSession session) {
+        mEntries.removeIf(e -> e.session == session);
+        updateForeground();
+        notifyChanged();
+    }
+
+    private void failed(String message) {
+        mMain.post(() -> {
+            for (Listener l : mListeners) l.onSessionStartFailed(message);
+        });
+    }
+
+    private void notifyChanged() {
+        for (Listener l : mListeners) l.onSessionsChanged();
+    }
+
+    /* In the foreground while there are sessions, with a notification to get back or exit */
+    private void updateForeground() {
+        if (mEntries.isEmpty()) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return;
+        }
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL,
+                getString(R.string.channel_sessions), NotificationManager.IMPORTANCE_LOW));
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                /* As the launcher does: brings the main window back, or opens it */
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setClass(this, TerminalActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+                PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent exit = PendingIntent.getService(this, 0,
+                new Intent(ACTION_EXIT, null, this, SessionService.class),
+                PendingIntent.FLAG_IMMUTABLE);
+        int n = mEntries.size();
+        Notification notification = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(getResources().getQuantityString(R.plurals.sessions_running, n, n))
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(new Notification.Action.Builder(null, getString(R.string.exit), exit)
+                        .build())
+                .build();
+        startForegroundService(new Intent(this, SessionService.class));
+        startForeground(NOTIFICATION_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+    }
+
+    /* TerminalSessionClient, for every session */
+
+    @Override
+    public void onTextChanged(TerminalSession changedSession) {
+        for (Listener l : mListeners) l.onTextChanged(changedSession);
+    }
+
+    @Override
+    public void onTitleChanged(TerminalSession changedSession) {
+        notifyChanged();
+    }
+
+    @Override
+    public void onSessionFinished(TerminalSession finishedSession) {
+        remove(finishedSession);
+    }
+
+    @Override
+    public void onCopyTextToClipboard(TerminalSession session, String text) {
+        getSystemService(ClipboardManager.class)
+                .setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text));
+    }
+
+    @Override
+    public void onPasteTextFromClipboard(TerminalSession session) {
+        ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return;
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        if (text != null) session.getEmulator().paste(text.toString());
+    }
+
+    @Override
+    public void onBell(TerminalSession session) {
+    }
+
+    @Override
+    public void onColorsChanged(TerminalSession session) {
+        for (Listener l : mListeners) l.onTextChanged(session);
+    }
+
+    @Override
+    public void onTerminalCursorStateChange(boolean state) {
+    }
+
+    @Override
+    public Integer getTerminalCursorStyle() {
+        return TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE;
+    }
+
+    @Override
+    public void logError(String tag, String message) {
+        Log.e(tag, message);
+    }
+
+    @Override
+    public void logWarn(String tag, String message) {
+        Log.w(tag, message);
+    }
+
+    @Override
+    public void logInfo(String tag, String message) {
+        Log.i(tag, message);
+    }
+
+    @Override
+    public void logDebug(String tag, String message) {
+        Log.d(tag, message);
+    }
+
+    @Override
+    public void logVerbose(String tag, String message) {
+        Log.v(tag, message);
+    }
+
+    @Override
+    public void logStackTraceWithMessage(String tag, String message, Exception e) {
+        Log.e(tag, message, e);
+    }
+
+    @Override
+    public void logStackTrace(String tag, Exception e) {
+        Log.e(tag, "", e);
+    }
+}
