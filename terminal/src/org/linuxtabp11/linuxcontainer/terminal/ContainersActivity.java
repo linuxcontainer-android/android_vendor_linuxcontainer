@@ -28,6 +28,10 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.archivers.tar.TarConstants;
 import org.linuxtabp11.linuxcontainer.ContainerState;
 import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
 import org.tukaani.xz.XZInputStream;
@@ -290,28 +294,49 @@ public class ContainersActivity extends Activity {
         }, "LinuxTerminalCreate").start();
     }
 
-    /* xz decompressed here, the tar stream through a pipe to linuxcontainerd */
+    /*
+     * xz decompressed here, the tar stream through a pipe to linuxcontainerd.
+     * Rewritten on the way in the GNU format: the tar of Android (toybox) knows
+     * the long names of pax headers but not their long link targets
+     * ("linkpath", Fedora has hard links past 100 characters), which GNU
+     * long-link records carry. Extended attributes are dropped: toybox
+     * ignores them, and file capabilities cannot be set on Android anyway.
+     */
     private void unpackInto(File archive, String name, long sizeBytes, TextView status)
             throws Exception {
         ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
         IOException[] failure = new IOException[1];
         Thread writer = new Thread(() -> {
-            try (InputStream in = new XZInputStream(new BufferedInputStream(
-                         new FileInputStream(archive), 1 << 16));
-                 OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
+            try (TarArchiveInputStream in = new TarArchiveInputStream(new XZInputStream(
+                         new BufferedInputStream(new FileInputStream(archive), 1 << 16)));
+                 TarArchiveOutputStream out = new TarArchiveOutputStream(
+                         new java.io.BufferedOutputStream(
+                                 new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]),
+                                 1 << 16))) {
+                out.setLongFileMode(TarArchiveOutputStream.LONGFILE_GNU);
+                out.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_STAR);
                 byte[] buf = new byte[1 << 16];
                 long done = 0;
                 long shown = 0;
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                    done += n;
+                TarArchiveEntry in_entry;
+                while ((in_entry = in.getNextTarEntry()) != null) {
+                    TarArchiveEntry e = copyEntry(in_entry);
+                    out.putArchiveEntry(e);
+                    if (e.isFile() && !e.isLink()) {
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            done += n;
+                        }
+                    }
+                    out.closeArchiveEntry();
                     if (done - shown > (16 << 20)) {
                         shown = done;
                         long mb = done >> 20;
                         runOnUiThread(() -> status.setText(getString(R.string.unpacking_mb, mb)));
                     }
                 }
+                out.finish();
             } catch (IOException e) {
                 failure[0] = e;
             }
@@ -325,6 +350,29 @@ public class ContainersActivity extends Activity {
             writer.join();
         }
         if (failure[0] != null) throw failure[0];
+    }
+
+    /* The same entry, without its pax headers: name, link, mode, owner, times, size */
+    private static TarArchiveEntry copyEntry(TarArchiveEntry in) {
+        byte type = in.isLink() ? TarConstants.LF_LINK
+                : in.isSymbolicLink() ? TarConstants.LF_SYMLINK
+                : in.isDirectory() ? TarConstants.LF_DIR
+                : in.isCharacterDevice() ? TarConstants.LF_CHR
+                : in.isBlockDevice() ? TarConstants.LF_BLK
+                : in.isFIFO() ? TarConstants.LF_FIFO
+                : TarConstants.LF_NORMAL;
+        TarArchiveEntry e = new TarArchiveEntry(in.getName(), type);
+        if (in.isLink() || in.isSymbolicLink()) e.setLinkName(in.getLinkName());
+        e.setMode(in.getMode());
+        e.setUserId(in.getLongUserId());
+        e.setGroupId(in.getLongGroupId());
+        e.setModTime(in.getModTime());
+        if (in.isCharacterDevice() || in.isBlockDevice()) {
+            e.setDevMajor(in.getDevMajor());
+            e.setDevMinor(in.getDevMinor());
+        }
+        if (in.isFile() && !in.isLink()) e.setSize(in.getSize());
+        return e;
     }
 
     private String setupCommand() {

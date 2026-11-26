@@ -101,8 +101,9 @@ allowxperm priv_app devpts:chr_file ioctl { unpriv_tty_ioctls TIOCSWINSZ };
 allow linuxcontainerd linuxcontainer_data_file:dir rw_dir_perms;
 allow linuxcontainerd linuxcontainer_data_file:file { create_file_perms rename unlink };
 allow linuxcontainerd { e2fs_exec toolbox_exec }:file rx_file_perms;
-# mke2fs checks whether the target is mounted, through the mounted devices
-dontaudit linuxcontainerd dev_type:blk_file getattr;
+# mke2fs checks whether the target is mounted or a swap, through the devices
+dontaudit linuxcontainerd dev_type:{ blk_file chr_file } getattr;
+dontaudit linuxcontainerd proc_swaps:file r_file_perms;
 allow linuxcontainerd linuxcontainer_mnt_file:dir rmdir;
 allow linuxcontainerd linuxcontainer_file:{ fifo_file sock_file } create_file_perms;
 allow linuxcontainerd linuxcontainer_file:dir { create_dir_perms rename reparent };

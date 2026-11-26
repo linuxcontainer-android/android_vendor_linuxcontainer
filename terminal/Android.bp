@@ -46,6 +46,7 @@ android_app {
         "linuxterminal-termux-view",
         "org.linuxtabp11.linuxcontainer-java",
         "xz-java",
+        "apache-commons-compress",
     ],
     jni_libs: ["liblinuxterminal_jni"],
     // In the APK: an update installed with adb finds it too

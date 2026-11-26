@@ -28,7 +28,9 @@ import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * A window of terminals on the containers of the Linux Container Framework:
@@ -56,6 +58,8 @@ public class TerminalActivity extends Activity
     private TerminalSession mCurrent;
     /* A session is being opened: no tabs is not a reason to close */
     private boolean mOpening;
+    /* The sessions this window has shown: a new one (from here or elsewhere) gets the view */
+    private final Set<TerminalSession> mKnown = new HashSet<>();
 
     private final ServiceConnection mConnection = new ServiceConnection() {
         @Override
@@ -273,11 +277,14 @@ public class TerminalActivity extends Activity
             if (!mOpening) finish();
             return;
         }
-        if (mOpening && (mCurrent == null || !sessions.contains(mCurrent)
-                || sessions.get(sessions.size() - 1) != mCurrent)) {
-            /* The new tab is the last one: show it */
+        TerminalSession fresh = null;
+        for (TerminalSession s : sessions) if (!mKnown.contains(s)) fresh = s;
+        mKnown.retainAll(sessions);
+        mKnown.addAll(sessions);
+        if (fresh != null) {
+            /* A new tab, opened here or by the containers screen: show it */
             mOpening = false;
-            select(sessions.get(sessions.size() - 1));
+            select(fresh);
             showKeyboard();
             return;
         }

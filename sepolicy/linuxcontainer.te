@@ -26,6 +26,9 @@ allow linuxcontainer devpts:chr_file { rw_file_perms ioctl setattr };
 allowxperm linuxcontainer devpts:chr_file ioctl unpriv_tty_ioctls;
 # Pseudo-terminals of their own (sudo use_pty), console type (clear_console)
 allowxperm linuxcontainer devpts:chr_file ioctl { TIOCGPTN TIOCSPTLCK 0x5441 0x4b33 };
+# termios2 (TCGETS2, TCSETS2, TCSETSW2, TCSETSF2): what tcgetattr and tcsetattr
+# use in recent C libraries (Fedora 45); without them nothing is a terminal
+allowxperm linuxcontainer devpts:chr_file ioctl { 0x542a 0x542b 0x542c 0x542d };
 
 # The terminal opened by linuxcontainerd for the session, its parent
 allow linuxcontainer linuxcontainerd:fd use;
