@@ -39,4 +39,12 @@
     <string name="state_stopping">Stopping</string>
     <string name="state_stopped">Stopped</string>
     <string name="state_error">Error</string>
+    <string name="settings">Settings</string>
+    <string name="settings_title"><xliff:g id="name">%1$s</xliff:g>: settings</string>
+    <string name="use_systemd">Start with systemd</string>
+    <string name="use_systemd_summary">Services (ssh, cron, timers) start with the container, which takes a few more seconds and some memory. Otherwise a minimal init runs, and only the terminal sessions.</string>
+    <string name="memory_limit">Memory limit (MB)</string>
+    <string name="swap_limit">Swap limit (MB)</string>
+    <string name="pids_limit">Most processes</string>
+    <string name="restart_for_init">The new init applies when the container starts again.</string>
 </resources>

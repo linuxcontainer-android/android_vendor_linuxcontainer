@@ -1,5 +1,6 @@
 package org.linuxtabp11.linuxcontainer;
 
+import org.linuxtabp11.linuxcontainer.ContainerConfig;
 import org.linuxtabp11.linuxcontainer.ContainerState;
 import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
 import org.linuxtabp11.linuxcontainer.TerminalSession;
@@ -47,6 +48,15 @@ interface ILinuxContainerService {
 
     /** Deletes a stopped container, with all its files. */
     void deleteContainer(@utf8InCpp String name);
+
+    /** The settings of a container, with the defaults in place. */
+    ContainerConfig getConfig(@utf8InCpp String name);
+
+    /**
+     * Changes the settings of a container: the limits apply at once (to a
+     * running container too), the init at its next start.
+     */
+    void setConfig(@utf8InCpp String name, in ContainerConfig config);
 
     void registerCallback(ILinuxContainerCallback callback);
     void unregisterCallback(ILinuxContainerCallback callback);

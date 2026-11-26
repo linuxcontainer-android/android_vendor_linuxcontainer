@@ -100,7 +100,8 @@ void Usage() {
             "       lcctl state|start|stop NAME\n"
             "       lcctl shell NAME [USER]\n"
             "       lcctl create NAME SIZE_MB < ROOTFS.tar\n"
-            "       lcctl delete NAME\n");
+            "       lcctl delete NAME\n"
+            "       lcctl config NAME [minimal|systemd] [MEMORY_MB SWAP_MB PIDS]\n");
 }
 
 }  // namespace
@@ -144,6 +145,24 @@ int main(int argc, char** argv) {
     if (cmd == "stop") return Check(svc->stop(name));
     if (cmd == "shell") return Shell(svc, name, argc > 3 ? argv[3] : "root");
     if (cmd == "delete") return Check(svc->deleteContainer(name));
+    if (cmd == "config") {
+        org::linuxtabp11::linuxcontainer::ContainerConfig config;
+        if (int r = Check(svc->getConfig(name, &config))) return r;
+        if (argc > 3) config.systemd = std::string(argv[3]) == "systemd";
+        if (argc > 6) {
+            config.memoryMaxBytes = atoll(argv[4]) << 20;
+            config.swapMaxBytes = atoll(argv[5]) << 20;
+            config.pidsMax = atoi(argv[6]);
+        }
+        if (argc > 3) {
+            if (int r = Check(svc->setConfig(name, config))) return r;
+        }
+        printf("init=%s memory=%lld MB swap=%lld MB pids=%d\n",
+               config.systemd ? "systemd" : "minimal",
+               static_cast<long long>(config.memoryMaxBytes >> 20),
+               static_cast<long long>(config.swapMaxBytes >> 20), config.pidsMax);
+        return 0;
+    }
     if (cmd == "create" && argc == 4) {
         /* The root filesystem from stdin: a file, or a pipe (xz -dc ... |) */
         android::os::ParcelFileDescriptor rootfs(android::base::unique_fd(dup(STDIN_FILENO)));

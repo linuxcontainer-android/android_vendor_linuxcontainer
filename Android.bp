@@ -50,6 +50,7 @@ cc_binary {
     defaults: ["linuxcontainer_defaults"],
     srcs: [
         "daemon/cgroup.cpp",
+        "daemon/config.cpp",
         "daemon/dns.cpp",
         "daemon/main.cpp",
         "daemon/runtime.cpp",

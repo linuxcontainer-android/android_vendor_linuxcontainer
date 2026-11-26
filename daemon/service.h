@@ -36,6 +36,10 @@ class LinuxContainerService : public BnLinuxContainerService {
                            const ::android::os::ParcelFileDescriptor& rootfs,
                            int64_t sizeBytes) override;
     Status deleteContainer(const std::string& name) override;
+    Status getConfig(const std::string& name,
+                     ::org::linuxtabp11::linuxcontainer::ContainerConfig* config) override;
+    Status setConfig(const std::string& name,
+                     const ::org::linuxtabp11::linuxcontainer::ContainerConfig& config) override;
     Status openTerminal(const std::string& name, const std::string& user,
                         const std::optional<std::string>& command, int32_t cols,
                         int32_t rows, TerminalSession* session) override;
@@ -46,12 +50,14 @@ class LinuxContainerService : public BnLinuxContainerService {
     struct Container {
         ContainerState state = ContainerState::STOPPED;
         pid_t init_pid = -1;
+        bool systemd = false;  // its init is systemd (stopped with SIGRTMIN+3)
     };
 
     Status CheckCaller();
     bool Exists(const std::string& name);
     std::string Image(const std::string& name) const;
     std::string MountPoint(const std::string& name) const;
+    std::string ConfigPath(const std::string& name) const;
     void SetState(const std::string& name, ContainerState state);  // mu_ held
     void Notify(const std::function<void(const sp<ILinuxContainerCallback>&)>& fn);
     void Reaper();

@@ -180,8 +180,61 @@ bool MountImage(const std::string& image, const std::string& root) {
     return true;
 }
 
+/*
+ * The console of the container, as LXC makes it: a pseudo-terminal of its
+ * devpts, its other side bound on /dev/console (systemd writes there, and
+ * reopens it). Returns the master side, or -1.
+ */
+int SetupConsole(const std::string& dev) {
+    int master = open((dev + "/pts/ptmx").c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    int unlock = 0, n = -1;
+    if (master < 0 || ioctl(master, TIOCSPTLCK, &unlock) < 0 || ioctl(master, TIOCGPTN, &n) < 0) {
+        Log("console pty: %s", strerror(errno));
+        if (master >= 0) close(master);
+        return -1;
+    }
+    std::string console = dev + "/console";
+    int fd = open(console.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+    if (fd >= 0) close(fd);
+    if (!MountOrLog((dev + "/pts/" + std::to_string(n)).c_str(), console, nullptr, MS_BIND)) {
+        close(master);
+        return -1;
+    }
+    return master;
+}
+
+/*
+ * Copies the console to the init's output (a pipe to logcat), in a process
+ * of its own: the init may become systemd, which closes its output
+ */
+void StartConsoleRelay(int master) {
+    pid_t pid = fork();
+    if (pid != 0) {
+        close(master);
+        return;
+    }
+    prctl(PR_SET_NAME, "console-relay");
+    /* Its own hold on the console: the master reads EIO while nothing has it open */
+    int keep = open("/dev/console", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    (void)keep;
+    /* A process of the container like the others (systemd stops them all) */
+    if (is_selinux_enabled() > 0 && setcon("u:r:linuxcontainer:s0") < 0 && errno != EINVAL)
+        Log("console relay: setcon: %s", strerror(errno));
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(master, buf, sizeof(buf));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) _exit(0);
+        /* The terminal turns \n into \r\n */
+        ssize_t w = 0;
+        for (ssize_t i = 0; i < n; i++)
+            if (buf[i] != '\r') buf[w++] = buf[i];
+        if (write(1, buf, w) < 0 && errno == EPIPE) _exit(0);
+    }
+}
+
 bool SetupRootfs(const std::string& image, const std::string& root,
-                 const std::string& hostname) {
+                 const std::string& hostname, bool systemd, int* console_master) {
     /* Nothing of what follows may leak back into the namespace of Android */
     if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return false;
     if (!MountImage(image, root)) return false;
@@ -190,11 +243,12 @@ bool SetupRootfs(const std::string& image, const std::string& root,
     MountOrLog("proc", root + "/proc", "proc", kNoExec);
     MountOrLog("sysfs", root + "/sys", "sysfs", kNoExec | MS_RDONLY);
     /*
-     * Read-only: the cgroup of the container is the root of its view, and its
-     * limits are files of it (Android lets every domain write cgroup files,
-     * and mounts cgroup2 without nsdelegate)
+     * The root of the container's view is its own cgroup, under the one with
+     * its limits, which it cannot see. Read-only for the minimal init, which
+     * makes no cgroups; writable for systemd, which manages its subtree.
      */
-    MountOrLog("cgroup2", root + "/sys/fs/cgroup", "cgroup2", kNoExec | MS_RDONLY);
+    MountOrLog("cgroup2", root + "/sys/fs/cgroup", "cgroup2",
+               kNoExec | (systemd ? 0 : MS_RDONLY));
 
     const std::string dev = root + "/dev";
     if (!MountOrLog("tmpfs", dev, "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=755,size=65536k"))
@@ -207,6 +261,7 @@ bool SetupRootfs(const std::string& image, const std::string& root,
                     "newinstance,ptmxmode=0666,mode=620,gid=5"))
         return false;
     symlink("pts/ptmx", (dev + "/ptmx").c_str());
+    *console_master = SetupConsole(dev);
     symlink("/proc/self/fd", (dev + "/fd").c_str());
     symlink("/proc/self/fd/0", (dev + "/stdin").c_str());
     symlink("/proc/self/fd/1", (dev + "/stdout").c_str());
@@ -293,15 +348,48 @@ static void SetOomScoreAdj() {
     if (fd >= 0) close(fd);
 }
 
+/*
+ * systemd as PID 1 of the container: the one of the image, in the domain of
+ * the container's programs, told that it runs in a container (container=,
+ * as LXC does). It manages its own cgroup subtree and stops on SIGRTMIN+3.
+ */
+static void ExecSystemd() {
+    if (is_selinux_enabled() > 0 && setcon("u:r:linuxcontainer:s0") < 0 && errno != EINVAL) {
+        Log("setcon linuxcontainer: %s", strerror(errno));
+        return;
+    }
+    clearenv();
+    setenv("container", "lxc", 1);
+    setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+    setenv("LANG", "C.UTF-8", 1);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    /*
+     * Its messages to the console (logcat). Masked: what would configure the
+     * network (Android's) and a login on the console (a pipe, not a terminal).
+     * In a container systemd takes such options as the kernel command line.
+     */
+    for (const char* init : {"/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd"}) {
+        execl(init, init, "--log-target=console", "systemd.mask=systemd-networkd.service",
+              "systemd.mask=systemd-networkd.socket",
+              "systemd.mask=systemd-networkd-wait-online.service",
+              "systemd.mask=console-getty.service", nullptr);
+    }
+    Log("no init to execute: %s", strerror(errno));
+}
+
 int RunContainerInit(int argc, char** argv) {
-    if (argc != 6) {
-        Log("usage: --init IMAGE MOUNTPOINT HOSTNAME READY_FD");
+    if (argc != 8) {
+        Log("usage: --init IMAGE MOUNTPOINT HOSTNAME READY_FD minimal|systemd CONSOLE_FD");
         return 2;
     }
+    int console_fd = atoi(argv[7]);
     const std::string image = argv[2];
     const std::string root = argv[3];
     const std::string hostname = argv[4];
     int ready_fd = atoi(argv[5]);
+    const bool systemd = strcmp(argv[6], "systemd") == 0;
 
     if (getpid() != 1) {
         Log("--init must run as PID 1 of a new PID namespace");
@@ -316,20 +404,25 @@ int RunContainerInit(int argc, char** argv) {
         return 1;
     }
     /* The init keeps -1000: an OOM in the container kills its programs, not the container */
-    if (!SetupRootfs(image, root, hostname)) return 1;
+    int console_master = -1;
+    if (!SetupRootfs(image, root, hostname, systemd, &console_master)) return 1;
     DropHostCapabilities();
 
-    /* Its stdio was the daemon's: nothing more to say there */
+    /* Its stdio was the daemon's: input from nowhere, output to the console (logcat) */
     int null = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null >= 0) {
         dup2(null, 0);
-        dup2(null, 1);
-        dup2(null, 2);
         close(null);
     }
+    dup2(console_fd, 1);
+    dup2(console_fd, 2);
+    close(console_fd);
+    if (console_master >= 0) StartConsoleRelay(console_master);
     char ok = 1;
     write(ready_fd, &ok, 1);
     close(ready_fd);
+    /* If systemd cannot start, the minimal init keeps the container up */
+    if (systemd) ExecSystemd();
     InitLoop();
 }
 

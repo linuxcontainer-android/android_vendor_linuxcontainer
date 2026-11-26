@@ -95,3 +95,93 @@ allow linuxcontainer device:chr_file getattr;
 # unlabeled /proc and /sys files (huge pages)
 dontaudit linuxcontainer self:io_uring allowed;
 dontaudit linuxcontainer { unlabeled sysfs }:file r_file_perms;
+
+# systemd as the init of a container (an option of each container): it mounts
+# the filesystems of a system (tmpfs for /run/user, the fuse control
+# filesystem, bind mounts over files such as /etc/machine-id), remounts its
+# tmpfs, manages its own cgroup subtree (the container's view, out of which
+# the limits are), and probes the files it opens for being terminals
+allow linuxcontainer self:capability sys_admin;
+allow linuxcontainer { tmpfs fusectlfs }:filesystem { mount remount unmount };
+allow linuxcontainer { linuxcontainer_file tmpfs }:filesystem { remount unmount };
+allow linuxcontainer { linuxcontainer_file tmpfs sysfs cgroup_v2 }:dir mounton;
+allow linuxcontainer { linuxcontainer_file tmpfs }:file mounton;
+allow linuxcontainer cgroup_v2:dir { create_dir_perms setattr };
+allow linuxcontainer cgroup_v2:file rw_file_perms;
+allow linuxcontainer { proc_pressure_cpu proc_pressure_mem proc_pressure_io }:file r_file_perms;
+allow linuxcontainer { tmpfs proc_pid_max proc_random self }:file ioctl;
+allowxperm linuxcontainer { self tmpfs proc_pid_max proc_random }:file ioctl { TCGETS 0x542a };
+allowxperm linuxcontainer self:fifo_file ioctl 0x542a;
+# The same probes on memfds and unlabeled /proc files: Android denies them
+dontaudit linuxcontainer self:memfd_file ioctl;
+dontaudit linuxcontainer proc:file ioctl;
+# What a container may not do on Android: device nodes, file capabilities,
+# the firewall; systemd does without
+dontaudit linuxcontainer self:capability { mknod setfcap };
+dontaudit linuxcontainer self:netlink_netfilter_socket create_socket_perms_no_ioctl;
+
+# The service enters a container through its init, also when that runs in
+# the containers' domain (systemd): its /proc files
+allow linuxcontainerd linuxcontainer:dir search;
+allow linuxcontainerd linuxcontainer:{ file lnk_file } read;
+
+# The console of a container: a pipe of the service to logcat, the output of
+# the init and of what writes to /dev/console
+allow linuxcontainer linuxcontainerd:fd use;
+allow linuxcontainer linuxcontainerd:fifo_file { open write getattr append };
+
+# More of systemd: message queues, the sandboxing of its services (keyrings,
+# delegated cgroups), the network it reads (it does not change it: no
+# net_admin), probes of tmpfs and cgroup files
+allow linuxcontainer mqueue:filesystem { mount unmount getattr };
+allow linuxcontainer mqueue:dir { mounton r_dir_perms };
+allow linuxcontainer self:key setattr;
+allow linuxcontainer cgroup_v2:{ dir file } setattr;
+allowxperm linuxcontainer cgroup_v2:file ioctl 0x542a;
+allow linuxcontainer cgroup_v2:file ioctl;
+allowxperm linuxcontainer tmpfs:{ file dir } ioctl { 0x0001-0xffff };
+allow linuxcontainer tmpfs:dir ioctl;
+allow linuxcontainer proc_net:file r_file_perms;
+dontaudit linuxcontainer tmpfs:{ chr_file blk_file } create;
+dontaudit linuxcontainer self:netlink_route_socket nlmsg_write;
+dontaudit linuxcontainer proc:file write;
+dontaudit linuxcontainer unlabeled:filesystem getattr;
+
+# What systemd tries and a container may not do on Android, as it would act
+# on the whole device: system-wide sysctls (core_pattern, max_map_count), BPF
+# programs, user namespaces, addresses and generic netlink (the network is
+# Android's), the device nodes it shares with Android (/dev/null)
+dontaudit linuxcontainer { usermodehelper proc_max_map_count }:file rw_file_perms;
+dontaudit linuxcontainer self:bpf prog_load;
+dontaudit linuxcontainer self:user_namespace create;
+dontaudit linuxcontainer self:netlink_generic_socket create;
+# Requests to change addresses, routes and links may be sent: the kernel
+# refuses them anyway (no net_admin), and systemd 257 aborts when the request
+# cannot even be sent
+allowxperm linuxcontainer self:netlink_route_socket nlmsg { RTM_NEWADDR RTM_NEWROUTE RTM_NEWLINK RTM_SETLINK };
+dontaudit linuxcontainer proc_net:file ioctl;
+dontaudit linuxcontainer { null_device zero_device random_device }:chr_file setattr;
+# The generators of systemd run in a namespace of their own, where it remounts
+# the devpts of the container (its own instance)
+allow linuxcontainer devpts:filesystem remount;
+dontaudit linuxcontainer { proc_security proc_sysrq proc_net }:file rw_file_perms;
+dontaudit linuxcontainer proc_net:dir r_dir_perms;
+# journald reads the host name, logind and udev watch /run and /dev (inotify)
+allow linuxcontainer proc_hostname:file r_file_perms;
+allow linuxcontainer { linuxcontainer_file tmpfs devpts cgroup_v2 }:dir { watch watch_reads };
+allow linuxcontainer { linuxcontainer_file tmpfs }:file { watch watch_reads };
+# logind (and udev clients) listen to the kernel's device events
+allow linuxcontainer self:netlink_kobject_uevent_socket { create_socket_perms_no_ioctl read };
+allow linuxcontainer self:unix_stream_socket ioctl;
+allowxperm linuxcontainer self:unix_stream_socket ioctl { TCGETS 0x542a };
+dontaudit linuxcontainer self:capability sys_ptrace;
+dontaudit linuxcontainer proc_meminfo:file ioctl;
+dontaudit linuxcontainer proc_pid_max:file write;
+# The console (a pseudo-terminal of the container on /dev/console): systemd
+# makes it its controlling terminal and probes it as a virtual terminal
+allowxperm linuxcontainer devpts:chr_file ioctl { TIOCSCTTY TIOCNOTTY TCSETS TCSETSW TCSETSF };
+dontaudit linuxcontainer devpts:chr_file ioctl;
+dontaudit linuxcontainer linuxcontainerd:fifo_file ioctl;
+# The sandbox of the services of systemd links the user keyring (made by the
+# kernel) into the session keyring of each service
+allow linuxcontainer kernel:key { link search view };

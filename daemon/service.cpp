@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <stdio.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -27,6 +28,7 @@
 #include <private/android_filesystem_config.h>
 
 #include "cgroup.h"
+#include "config.h"
 
 namespace linuxcontainer {
 
@@ -40,6 +42,12 @@ constexpr char kPermission[] = "org.linuxtabp11.permission.MANAGE_LINUX_CONTAINE
 constexpr char kMountDir[] = "/mnt/linuxcontainer";
 constexpr auto kStartTimeout = std::chrono::seconds(15);
 constexpr auto kStopTimeout = std::chrono::seconds(10);
+/* systemd stops its services first */
+constexpr auto kSystemdStopTimeout = std::chrono::seconds(30);
+/* SIGRTMIN+3 of the C library of the container (glibc: SIGRTMIN is 34), halt for systemd */
+constexpr int kSystemdHalt = 37;
+constexpr int64_t kMinMemory = 128LL << 20;
+constexpr int kMinPids = 64;
 constexpr int64_t kMinSize = 256LL << 20;
 constexpr int64_t kMaxSize = 1LL << 40;
 
@@ -109,6 +117,11 @@ Status LinuxContainerService::CheckCaller() {
 /* The root filesystem of a container: an ext4 image */
 std::string LinuxContainerService::Image(const std::string& name) const {
     return dir_ + "/" + name + ".img";
+}
+
+/* Its settings, next to its image */
+std::string LinuxContainerService::ConfigPath(const std::string& name) const {
+    return dir_ + "/" + name + ".conf";
 }
 
 /* Where its init mounts the image, in its own mount namespace only */
@@ -184,17 +197,28 @@ Status LinuxContainerService::start(const std::string& name) {
 
     std::string image = Image(name), mount_point = MountPoint(name);
     mkdir(kMountDir, 0755);
-    unique_fd cgroup = CreateCgroup(name);
+    Config config = LoadConfig(ConfigPath(name));
+    unique_fd cgroup = CreateCgroup(name, config.limits);
     if (cgroup < 0) {
         SetState(name, ContainerState::ERROR);
         return Error(ILinuxContainerService::ERROR_START_FAILED, name + ": no cgroup");
     }
+    /* The console of the container (stdout and stderr of its init), to logcat */
+    int console[2];
+    if (pipe2(console, O_CLOEXEC) < 0) {
+        SetState(name, ContainerState::ERROR);
+        return Error(ILinuxContainerService::ERROR_START_FAILED, "pipe failed");
+    }
+    unique_fd console_rd(console[0]), console_wr(console[1]);
     std::string fd_arg = std::to_string(ready_wr.get());
+    std::string init_arg = config.systemd ? "systemd" : "minimal";
+    std::string console_arg = std::to_string(console_wr.get());
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
                           image.data(), mount_point.data(), const_cast<char*>(name.c_str()),
-                          fd_arg.data(), nullptr};
+                          fd_arg.data(), init_arg.data(), console_arg.data(), nullptr};
     pid_t pid = CloneAndExec(CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWIPC,
-                             cgroup.get(), self_exe_.c_str(), argv, {ready_wr.get()});
+                             cgroup.get(), self_exe_.c_str(), argv,
+                             {ready_wr.get(), console_wr.get()});
     if (pid < 0) {
         RemoveCgroup(name);
         SetState(name, ContainerState::ERROR);
@@ -202,7 +226,21 @@ Status LinuxContainerService::start(const std::string& name) {
                      std::string("clone: ") + strerror(errno));
     }
     ready_wr.reset();
+    console_wr.reset();
+    std::thread([name, fd = console_rd.release()] {
+        FILE* f = fdopen(fd, "r");
+        char* line = nullptr;
+        size_t len = 0;
+        ssize_t n;
+        while ((n = getline(&line, &len, f)) > 0) {
+            if (line[n - 1] == '\n') line[n - 1] = 0;
+            LOG(INFO) << name << "| " << line;
+        }
+        free(line);
+        fclose(f);
+    }).detach();
     c.init_pid = pid;
+    c.systemd = config.systemd;
 
     /* The init reports once the rootfs is set up, or exits */
     struct pollfd pfd = {ready_rd.get(), POLLIN, 0};
@@ -224,17 +262,20 @@ Status LinuxContainerService::stop(const std::string& name) {
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
 
     pid_t pid;
+    bool systemd;
     {
         std::lock_guard<std::mutex> l(mu_);
         Container& c = containers_[name];
         if (c.state != ContainerState::RUNNING) return Status::ok();
         pid = c.init_pid;
+        systemd = c.systemd;
         SetState(name, ContainerState::STOPPING);
     }
-    kill(pid, SIGTERM);
+    kill(pid, systemd ? kSystemdHalt : SIGTERM);
 
     /* The reaper sets STOPPED when the init exits; after a while, force it */
-    auto deadline = std::chrono::steady_clock::now() + kStopTimeout;
+    auto deadline = std::chrono::steady_clock::now() +
+                    (systemd ? kSystemdStopTimeout : kStopTimeout);
     for (;;) {
         {
             std::lock_guard<std::mutex> l(mu_);
@@ -327,8 +368,46 @@ Status LinuxContainerService::deleteContainer(const std::string& name) {
     if (unlink(Image(name).c_str()) < 0)
         return Error(ILinuxContainerService::ERROR_INVALID_STATE,
                      name + ": " + strerror(errno));
+    unlink(ConfigPath(name).c_str());
     containers_.erase(name);
     LOG(INFO) << name << ": deleted";
+    return Status::ok();
+}
+
+Status LinuxContainerService::getConfig(
+        const std::string& name, ::org::linuxtabp11::linuxcontainer::ContainerConfig* out) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    Config config = LoadConfig(ConfigPath(name));
+    out->systemd = config.systemd;
+    out->memoryMaxBytes = config.limits.memory_max;
+    out->swapMaxBytes = config.limits.swap_max;
+    out->pidsMax = static_cast<int32_t>(config.limits.pids_max);
+    return Status::ok();
+}
+
+Status LinuxContainerService::setConfig(
+        const std::string& name, const ::org::linuxtabp11::linuxcontainer::ContainerConfig& in) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    Limits all = DefaultLimits();
+    /* All the RAM is the most: DefaultLimits is 40% of it */
+    int64_t ram = all.memory_max / 40 * 100;
+    if (in.memoryMaxBytes < kMinMemory || in.memoryMaxBytes > ram || in.swapMaxBytes < 0 ||
+        in.swapMaxBytes > ram || in.pidsMax < kMinPids)
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": invalid limits");
+    Config config;
+    config.systemd = in.systemd;
+    config.limits = Limits{in.memoryMaxBytes, in.swapMaxBytes, in.pidsMax};
+    if (!SaveConfig(ConfigPath(name), config))
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": cannot save");
+    std::lock_guard<std::mutex> l(mu_);
+    if (containers_[name].state == ContainerState::RUNNING) ApplyLimits(name, config.limits);
+    LOG(INFO) << name << ": init " << (config.systemd ? "systemd" : "minimal") << ", memory "
+              << config.limits.memory_max << ", swap " << config.limits.swap_max << ", pids "
+              << config.limits.pids_max;
     return Status::ok();
 }
 
@@ -367,7 +446,7 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--attach"),
                           pid_arg.data(), pts_arg.data(), user_arg.data(),
                           command ? command_arg.data() : nullptr, nullptr};
-    unique_fd cgroup = OpenCgroup(name);
+    unique_fd cgroup = OpenSessionCgroup(name);
     if (cgroup < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, name + ": no cgroup");
     pid_t pid = CloneAndExec(0, cgroup.get(), self_exe_.c_str(), argv, {});

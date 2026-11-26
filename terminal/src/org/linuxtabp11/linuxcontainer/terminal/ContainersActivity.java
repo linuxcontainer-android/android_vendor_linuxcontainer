@@ -26,12 +26,14 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.archivers.tar.TarConstants;
+import org.linuxtabp11.linuxcontainer.ContainerConfig;
 import org.linuxtabp11.linuxcontainer.ContainerState;
 import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
 import org.tukaani.xz.XZInputStream;
@@ -160,8 +162,71 @@ public class ContainersActivity extends Activity {
             else mContainers.start(name);
             refresh();
         })));
+        row.addView(button(R.string.settings, v -> showSettings(name, running)));
         row.addView(button(R.string.delete, v -> confirmDelete(name, running)));
         return row;
+    }
+
+    /* Init and limits: the limits apply at once, the init at the next start */
+    private void showSettings(String name, boolean running) {
+        background(() -> {
+            ContainerConfig config = mContainers.getConfig(name);
+            runOnUiThread(() -> {
+                LinearLayout form = new LinearLayout(this);
+                form.setOrientation(LinearLayout.VERTICAL);
+                form.setPadding(dp(24), dp(8), dp(24), 0);
+                Switch systemd = new Switch(this);
+                systemd.setText(R.string.use_systemd);
+                systemd.setChecked(config.systemd);
+                form.addView(systemd);
+                TextView note = text(getString(R.string.use_systemd_summary), 13);
+                note.setTextColor(0xFFB0BEC5);
+                form.addView(note);
+                EditText memory = number(form, R.string.memory_limit, config.memoryMaxBytes >> 20);
+                EditText swap = number(form, R.string.swap_limit, config.swapMaxBytes >> 20);
+                EditText pids = number(form, R.string.pids_limit, config.pidsMax);
+                new AlertDialog.Builder(this)
+                        .setTitle(getString(R.string.settings_title, name))
+                        .setView(form)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(android.R.string.ok, (d, w) -> {
+                            ContainerConfig c = new ContainerConfig();
+                            c.systemd = systemd.isChecked();
+                            c.memoryMaxBytes = parse(memory) << 20;
+                            c.swapMaxBytes = parse(swap) << 20;
+                            c.pidsMax = (int) parse(pids);
+                            background(() -> {
+                                mContainers.setConfig(name, c);
+                                if (running && c.systemd != config.systemd) {
+                                    runOnUiThread(() -> new AlertDialog.Builder(this)
+                                            .setMessage(R.string.restart_for_init)
+                                            .setPositiveButton(android.R.string.ok, null)
+                                            .show());
+                                }
+                            });
+                        })
+                        .show();
+            });
+        });
+    }
+
+    private EditText number(LinearLayout form, int label, long value) {
+        TextView t = text(getString(label), 14);
+        t.setPadding(0, dp(12), 0, 0);
+        form.addView(t);
+        EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER);
+        e.setText(String.valueOf(value));
+        form.addView(e);
+        return e;
+    }
+
+    private static long parse(EditText e) {
+        try {
+            return Long.parseLong(e.getText().toString().trim());
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
     }
 
     private void confirmDelete(String name, boolean running) {
