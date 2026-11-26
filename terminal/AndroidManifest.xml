@@ -40,6 +40,18 @@
             android:label="@string/containers"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden" />
 
+        <!-- The files of the containers, in Files -->
+        <provider
+            android:name=".ContainerDocumentsProvider"
+            android:authorities="org.linuxtabp11.linuxcontainer.terminal.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <!-- Keeps the sessions while they run, whatever happens to the windows -->
         <service
             android:name=".SessionService"

@@ -2,6 +2,7 @@ package org.linuxtabp11.linuxcontainer;
 
 import org.linuxtabp11.linuxcontainer.ContainerConfig;
 import org.linuxtabp11.linuxcontainer.ContainerState;
+import org.linuxtabp11.linuxcontainer.FileEntry;
 import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
 import org.linuxtabp11.linuxcontainer.TerminalSession;
 
@@ -18,6 +19,7 @@ interface ILinuxContainerService {
     const int ERROR_TERMINAL_FAILED = 4;
     const int ERROR_EXISTS = 5;
     const int ERROR_CREATE_FAILED = 6;
+    const int ERROR_FILE = 7;
 
     /** Names of the installed containers. */
     @utf8InCpp String[] listContainers();
@@ -57,6 +59,31 @@ interface ILinuxContainerService {
      * running container too), the init at its next start.
      */
     void setConfig(@utf8InCpp String name, in ContainerConfig config);
+
+    /*
+     * The files of a running container, for its user: paths are absolute in
+     * the container (symbolic links resolve within it), and every operation
+     * has the rights of the user, not of root.
+     */
+
+    /** The entries of a directory. */
+    FileEntry[] listFiles(@utf8InCpp String name, @utf8InCpp String user, @utf8InCpp String path);
+
+    FileEntry statFile(@utf8InCpp String name, @utf8InCpp String user, @utf8InCpp String path);
+
+    /** Opens a file: mode as ParcelFileDescriptor.parseMode takes it ("r", "w", "rw", "wt", "wa"). */
+    ParcelFileDescriptor openFile(@utf8InCpp String name, @utf8InCpp String user,
+            @utf8InCpp String path, @utf8InCpp String mode);
+
+    /** Creates an empty file or a directory, which must not exist. */
+    void createFile(@utf8InCpp String name, @utf8InCpp String user, @utf8InCpp String path,
+            boolean directory);
+
+    /** Deletes a file, or a directory with all it holds. */
+    void deleteFile(@utf8InCpp String name, @utf8InCpp String user, @utf8InCpp String path);
+
+    void renameFile(@utf8InCpp String name, @utf8InCpp String user, @utf8InCpp String from,
+            @utf8InCpp String to);
 
     void registerCallback(ILinuxContainerCallback callback);
     void unregisterCallback(ILinuxContainerCallback callback);

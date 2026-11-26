@@ -112,3 +112,10 @@ allow linuxcontainerd linuxcontainer_file:{ file lnk_file } { rename link };
 allow linuxcontainerd self:capability fsetid;
 allow linuxcontainerd priv_app:fd use;
 allow linuxcontainerd priv_app:fifo_file r_file_perms;
+
+# The files of the containers for the Terminal (its documents provider):
+# the files the service opens for it, which it serves to the other apps
+# through proxy file descriptors
+allow priv_app linuxcontainer_file:file { read write getattr append lock };
+# ... with the identity of the container's user (setfsuid, setfsgid)
+allow linuxcontainerd self:capability { setuid setgid };

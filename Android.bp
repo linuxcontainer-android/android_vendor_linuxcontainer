@@ -52,6 +52,7 @@ cc_binary {
         "daemon/cgroup.cpp",
         "daemon/config.cpp",
         "daemon/dns.cpp",
+        "daemon/files.cpp",
         "daemon/main.cpp",
         "daemon/runtime.cpp",
         "daemon/service.cpp",

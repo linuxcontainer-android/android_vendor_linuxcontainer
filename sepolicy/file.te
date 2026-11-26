@@ -16,3 +16,8 @@ type linuxcontainer_mnt_file, file_type;
 # The image is mounted with context=linuxcontainer_file: the type labels the
 # whole filesystem
 allow linuxcontainer_file self:filesystem associate;
+
+# The files of the containers reach apps (the Terminal, and the others through
+# its documents provider), which run with categories of their own: like other
+# files shared with apps, they may be read and written at any level
+typeattribute linuxcontainer_file mlstrustedobject;

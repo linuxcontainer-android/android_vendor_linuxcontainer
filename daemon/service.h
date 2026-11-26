@@ -11,6 +11,8 @@
 
 #include <org/linuxtabp11/linuxcontainer/BnLinuxContainerService.h>
 
+#include "files.h"
+
 namespace linuxcontainer {
 
 using ::android::binder::Status;
@@ -36,6 +38,18 @@ class LinuxContainerService : public BnLinuxContainerService {
                            const ::android::os::ParcelFileDescriptor& rootfs,
                            int64_t sizeBytes) override;
     Status deleteContainer(const std::string& name) override;
+    Status listFiles(const std::string& name, const std::string& user, const std::string& path,
+                     std::vector<::org::linuxtabp11::linuxcontainer::FileEntry>* entries) override;
+    Status statFile(const std::string& name, const std::string& user, const std::string& path,
+                    ::org::linuxtabp11::linuxcontainer::FileEntry* entry) override;
+    Status openFile(const std::string& name, const std::string& user, const std::string& path,
+                    const std::string& mode, ::android::os::ParcelFileDescriptor* fd) override;
+    Status createFile(const std::string& name, const std::string& user, const std::string& path,
+                      bool directory) override;
+    Status deleteFile(const std::string& name, const std::string& user,
+                      const std::string& path) override;
+    Status renameFile(const std::string& name, const std::string& user, const std::string& from,
+                      const std::string& to) override;
     Status getConfig(const std::string& name,
                      ::org::linuxtabp11::linuxcontainer::ContainerConfig* config) override;
     Status setConfig(const std::string& name,
@@ -61,6 +75,9 @@ class LinuxContainerService : public BnLinuxContainerService {
     void SetState(const std::string& name, ContainerState state);  // mu_ held
     void Notify(const std::function<void(const sp<ILinuxContainerCallback>&)>& fn);
     void Reaper();
+    /* Runs FN on the files of a running container, as USER; FN returns 0 or an errno */
+    Status WithFiles(const std::string& name, const std::string& user,
+                     const std::function<int(UserFiles&)>& fn);
     /* Runs a helper (mke2fs, --extract) and waits for it: the reaper reaps it */
     int RunAndWait(char* const argv[], int stdin_fd);
 

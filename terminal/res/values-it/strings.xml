@@ -47,4 +47,5 @@
     <string name="swap_limit">Limite di swap (MB)</string>
     <string name="pids_limit">Processi al massimo</string>
     <string name="restart_for_init">Il nuovo init vale dal prossimo avvio del container.</string>
+    <string name="files_summary">Container Linux</string>
 </resources>

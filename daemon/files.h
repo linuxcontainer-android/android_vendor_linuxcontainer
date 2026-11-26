@@ -1,0 +1,57 @@
+#pragma once
+
+#include <stdint.h>
+#include <sys/types.h>
+
+#include <string>
+#include <vector>
+
+#include <android-base/unique_fd.h>
+
+namespace linuxcontainer {
+
+/* A file of a container */
+struct FileInfo {
+    std::string name;
+    bool directory = false;
+    int64_t size = 0;
+    int64_t mtime_ms = 0;
+    bool writable = false;
+};
+
+/* uid and gid of USER in the container whose root is ROOT_FD (its /etc/passwd) */
+bool LookupUser(int root_fd, const std::string& user, uid_t* uid, gid_t* gid);
+
+/*
+ * The files of a container, seen by one of its users: paths are absolute in
+ * the container, resolved within its root (ROOT_FD, the /proc/PID/root of its
+ * init), symbolic links included; the calling thread has the user's file
+ * system identity while the object lives. Methods return 0 or an errno.
+ */
+class UserFiles {
+  public:
+    UserFiles(int root_fd, uid_t uid, gid_t gid);
+    ~UserFiles();
+    /* Whether the thread has the user's identity: nothing may run as root otherwise */
+    bool ok() const { return ok_; }
+    UserFiles(const UserFiles&) = delete;
+    UserFiles& operator=(const UserFiles&) = delete;
+
+    int List(const std::string& path, std::vector<FileInfo>* entries);
+    int Stat(const std::string& path, FileInfo* info);
+    /* FLAGS: O_RDONLY / O_WRONLY / O_RDWR, with O_CREAT, O_TRUNC, O_APPEND */
+    int Open(const std::string& path, int flags, android::base::unique_fd* fd);
+    int Create(const std::string& path, bool directory);
+    int Delete(const std::string& path);
+    int Rename(const std::string& from, const std::string& to);
+
+  private:
+    int OpenParent(const std::string& path, android::base::unique_fd* dir, std::string* base);
+
+    const int root_fd_;
+    uid_t old_uid_;
+    gid_t old_gid_;
+    bool ok_ = false;
+};
+
+}  // namespace linuxcontainer

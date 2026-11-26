@@ -29,6 +29,7 @@
 
 #include "cgroup.h"
 #include "config.h"
+#include "files.h"
 
 namespace linuxcontainer {
 
@@ -372,6 +373,108 @@ Status LinuxContainerService::deleteContainer(const std::string& name) {
     containers_.erase(name);
     LOG(INFO) << name << ": deleted";
     return Status::ok();
+}
+
+Status LinuxContainerService::WithFiles(const std::string& name, const std::string& user,
+                                        const std::function<int(UserFiles&)>& fn) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    if (!ValidUser(user))
+        return Error(ILinuxContainerService::ERROR_FILE, "invalid user " + user);
+    pid_t pid;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        Container& c = containers_[name];
+        if (c.state != ContainerState::RUNNING)
+            return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
+        pid = c.init_pid;
+    }
+    /* The root of the container, as its init sees it */
+    unique_fd root(open(("/proc/" + std::to_string(pid) + "/root").c_str(),
+                        O_PATH | O_DIRECTORY | O_CLOEXEC));
+    uid_t uid;
+    gid_t gid;
+    if (root < 0 || !LookupUser(root.get(), user, &uid, &gid))
+        return Error(ILinuxContainerService::ERROR_FILE, name + ": no user " + user);
+    UserFiles files(root.get(), uid, gid);
+    if (!files.ok())
+        return Error(ILinuxContainerService::ERROR_FILE, name + ": cannot act as " + user);
+    if (int err = fn(files)) {
+        return Status::fromServiceSpecificError(ILinuxContainerService::ERROR_FILE,
+                                                strerror(err));
+    }
+    return Status::ok();
+}
+
+namespace {
+
+::org::linuxtabp11::linuxcontainer::FileEntry ToEntry(const FileInfo& info) {
+    ::org::linuxtabp11::linuxcontainer::FileEntry e;
+    e.name = info.name;
+    e.directory = info.directory;
+    e.size = info.size;
+    e.mtimeMillis = info.mtime_ms;
+    e.writable = info.writable;
+    return e;
+}
+
+}  // namespace
+
+Status LinuxContainerService::listFiles(
+        const std::string& name, const std::string& user, const std::string& path,
+        std::vector<::org::linuxtabp11::linuxcontainer::FileEntry>* entries) {
+    return WithFiles(name, user, [&](UserFiles& files) {
+        std::vector<FileInfo> infos;
+        int err = files.List(path, &infos);
+        for (const FileInfo& i : infos) entries->push_back(ToEntry(i));
+        return err;
+    });
+}
+
+Status LinuxContainerService::statFile(const std::string& name, const std::string& user,
+                                       const std::string& path,
+                                       ::org::linuxtabp11::linuxcontainer::FileEntry* entry) {
+    return WithFiles(name, user, [&](UserFiles& files) {
+        FileInfo info;
+        int err = files.Stat(path, &info);
+        if (!err) *entry = ToEntry(info);
+        return err;
+    });
+}
+
+Status LinuxContainerService::openFile(const std::string& name, const std::string& user,
+                                       const std::string& path, const std::string& mode,
+                                       ParcelFileDescriptor* fd) {
+    int flags;
+    if (mode == "r") flags = O_RDONLY;
+    else if (mode == "w" || mode == "wt") flags = O_WRONLY | O_CREAT | O_TRUNC;
+    else if (mode == "wa") flags = O_WRONLY | O_CREAT | O_APPEND;
+    else if (mode == "rw") flags = O_RDWR | O_CREAT;
+    else if (mode == "rwt") flags = O_RDWR | O_CREAT | O_TRUNC;
+    else return Error(ILinuxContainerService::ERROR_FILE, "invalid mode " + mode);
+    return WithFiles(name, user, [&](UserFiles& files) {
+        unique_fd out;
+        int err = files.Open(path, flags, &out);
+        if (!err) *fd = ParcelFileDescriptor(std::move(out));
+        return err;
+    });
+}
+
+Status LinuxContainerService::createFile(const std::string& name, const std::string& user,
+                                         const std::string& path, bool directory) {
+    return WithFiles(name, user,
+                     [&](UserFiles& files) { return files.Create(path, directory); });
+}
+
+Status LinuxContainerService::deleteFile(const std::string& name, const std::string& user,
+                                         const std::string& path) {
+    return WithFiles(name, user, [&](UserFiles& files) { return files.Delete(path); });
+}
+
+Status LinuxContainerService::renameFile(const std::string& name, const std::string& user,
+                                         const std::string& from, const std::string& to) {
+    return WithFiles(name, user, [&](UserFiles& files) { return files.Rename(from, to); });
 }
 
 Status LinuxContainerService::getConfig(
