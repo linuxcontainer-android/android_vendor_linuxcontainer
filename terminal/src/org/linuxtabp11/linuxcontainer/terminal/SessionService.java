@@ -48,6 +48,7 @@ public class SessionService extends Service implements TerminalSessionClient {
     private static final int TRANSCRIPT_ROWS = 2000;
     private static final String CHANNEL = "sessions";
     private static final String CHANNEL_CREATED = "created";
+    private static final String CHANNEL_CREATING = "creating";
     private static final int NOTIFICATION_ID = 1;
     private static final int NOTIFICATION_CREATED = 2;
     static final String ACTION_EXIT = "org.linuxtabp11.linuxcontainer.terminal.EXIT";
@@ -356,44 +357,86 @@ public class SessionService extends Service implements TerminalSessionClient {
     }
 
     /*
-     * In the foreground while there are sessions or creations, with a
-     * notification: the progress of a creation, or the sessions, to get back
-     * to them or end them
+     * Notifications: one for the sessions (it stays while there are some,
+     * to get back to them or end them all) and one for each container being
+     * created (its progress, until it is done): separate, they may be there
+     * at the same time. The service is in the foreground on one of them.
      */
+    private int mForegroundId;
+    private final java.util.Set<Integer> mPostedCreations = new java.util.HashSet<>();
+
+    private static int creationId(String name) {
+        return 1000 + (name.hashCode() & 0x7fff);
+    }
+
     private void updateForeground() {
-        if (mEntries.isEmpty() && mCreations.isEmpty()) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
-            return;
-        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,
                 getString(R.string.channel_sessions), NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL_CREATING,
+                getString(R.string.channel_creating), NotificationManager.IMPORTANCE_LOW));
+
+        Notification sessions = mEntries.isEmpty() ? null : sessionsNotification();
+        Map<Integer, Notification> creations = new LinkedHashMap<>();
+        for (Creation c : mCreations.values()) creations.put(creationId(c.name), creationNotification(c));
+
+        if (sessions == null && creations.isEmpty()) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            for (int id : mPostedCreations) nm.cancel(id);
+            mPostedCreations.clear();
+            mForegroundId = 0;
+            stopSelf();
+            return;
+        }
+        int foregroundId = sessions != null ? NOTIFICATION_ID : creations.keySet().iterator().next();
+        startForegroundService(new Intent(this, SessionService.class));
+        startForeground(foregroundId, sessions != null ? sessions : creations.get(foregroundId),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        mForegroundId = foregroundId;
+
+        if (sessions == null) nm.cancel(NOTIFICATION_ID);
+        for (Map.Entry<Integer, Notification> e : creations.entrySet()) {
+            if (e.getKey() != foregroundId) nm.notify(e.getKey(), e.getValue());
+        }
+        /* Creations done: their progress goes */
+        for (int id : mPostedCreations) {
+            if (!creations.containsKey(id)) nm.cancel(id);
+        }
+        mPostedCreations.clear();
+        mPostedCreations.addAll(creations.keySet());
+    }
+
+    private Notification sessionsNotification() {
         PendingIntent open = PendingIntent.getActivity(this, 0, mainWindowIntent(),
                 PendingIntent.FLAG_IMMUTABLE);
         PendingIntent exit = PendingIntent.getService(this, 0,
                 new Intent(ACTION_EXIT, null, this, SessionService.class),
                 PendingIntent.FLAG_IMMUTABLE);
         int n = mEntries.size();
-        Notification.Builder b = new Notification.Builder(this, CHANNEL)
+        return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(getResources().getQuantityString(R.plurals.sessions_running, n, n))
                 .setContentIntent(open)
                 .setOnlyAlertOnce(true)
-                .setOngoing(true);
-        if (!mCreations.isEmpty()) {
-            Creation c = mCreations.values().iterator().next();
-            b.setContentTitle(getString(R.string.creating, c.name))
-                    .setContentText(c.status)
-                    .setProgress(100, Math.max(c.percent, 0), c.percent < 0);
-        } else {
-            b.setContentTitle(getResources().getQuantityString(R.plurals.sessions_running, n, n))
-                    .addAction(new Notification.Action.Builder(null, getString(R.string.exit),
-                            exit).build());
-        }
-        Notification notification = b.build();
-        startForegroundService(new Intent(this, SessionService.class));
-        startForeground(NOTIFICATION_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                .setOngoing(true)
+                .addAction(new Notification.Action.Builder(null, getString(R.string.exit), exit)
+                        .build())
+                .build();
+    }
+
+    private Notification creationNotification(Creation c) {
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, ContainersActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL_CREATING)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(getString(R.string.creating, c.name))
+                .setContentText(c.status)
+                .setProgress(100, Math.max(c.percent, 0), c.percent < 0)
+                .setContentIntent(open)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .build();
     }
 
     /* TerminalSessionClient, for every session */

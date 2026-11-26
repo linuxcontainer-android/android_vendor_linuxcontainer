@@ -13,6 +13,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.google.android.material.color.MaterialColors;
 import com.termux.view.TerminalView;
 
 /**
@@ -22,19 +23,26 @@ import com.termux.view.TerminalView;
  * keyboard.
  */
 final class ExtraKeysBar extends HorizontalScrollView {
-    private static final int ACTIVE_COLOR = 0xFF4DB6AC;
 
     private final TerminalView mTerminalView;
     private TextView mCtrl;
     private TextView mAlt;
     private boolean mCtrlOn;
     private boolean mAltOn;
+    private final int mTextColor;
+    private final int mActiveColor;
 
     ExtraKeysBar(Context context, TerminalView terminalView) {
         super(context);
         mTerminalView = terminalView;
         setHorizontalScrollBarEnabled(false);
-        setBackgroundColor(0xFF212121);
+        /* The colors of the theme: the surface of the tab bar, Ctrl and Alt on in the primary color */
+        setBackgroundColor(MaterialColors.getColor(context,
+                R.attr.colorSurfaceContainer, Color.DKGRAY));
+        mTextColor = MaterialColors.getColor(context,
+                R.attr.colorOnSurface, Color.WHITE);
+        mActiveColor = MaterialColors.getColor(context,
+                R.attr.colorPrimary, Color.CYAN);
 
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -84,14 +92,14 @@ final class ExtraKeysBar extends HorizontalScrollView {
     }
 
     private void update() {
-        mCtrl.setTextColor(mCtrlOn ? ACTIVE_COLOR : Color.WHITE);
-        mAlt.setTextColor(mAltOn ? ACTIVE_COLOR : Color.WHITE);
+        mCtrl.setTextColor(mCtrlOn ? mActiveColor : mTextColor);
+        mAlt.setTextColor(mAltOn ? mActiveColor : mTextColor);
     }
 
     private TextView button(LinearLayout row, String label) {
         TextView b = new TextView(getContext());
         b.setText(label);
-        b.setTextColor(Color.WHITE);
+        b.setTextColor(mTextColor);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         b.setGravity(Gravity.CENTER);
         b.setMinWidth(dp(56));

@@ -25,6 +25,7 @@
 
         <activity
             android:name=".TerminalActivity"
+            android:theme="@style/Theme.LinuxTerminal.Terminal"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:windowSoftInputMode="adjustResize|stateAlwaysVisible">

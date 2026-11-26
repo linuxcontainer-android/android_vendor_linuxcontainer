@@ -54,4 +54,5 @@
     <string name="created_title"><xliff:g id="name">%1$s</xliff:g> è pronto</string>
     <string name="created_text">Tocca per prepararlo in un terminale</string>
     <string name="state_creating">Creazione</string>
+    <string name="channel_creating">Container in creazione</string>
 </resources>

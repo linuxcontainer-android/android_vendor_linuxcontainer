@@ -7,6 +7,12 @@
         <item name="android:navigationBarColor">@android:color/black</item>
     </style>
 
+    <!-- The terminal: Material 3, dark, the colors of the wallpaper -->
+    <style name="Theme.LinuxTerminal.Terminal"
+        parent="Theme.Material3.DynamicColors.Dark.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+
     <!-- The containers screen: Material 3, the colors of the wallpaper -->
     <style name="Theme.LinuxTerminal.Containers"
         parent="Theme.Material3.DynamicColors.DayNight.NoActionBar" />

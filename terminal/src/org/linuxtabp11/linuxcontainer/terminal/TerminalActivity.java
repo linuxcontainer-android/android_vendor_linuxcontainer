@@ -2,7 +2,6 @@
 
 package org.linuxtabp11.linuxcontainer.terminal;
 
-import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -19,7 +18,14 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
-import android.window.OnBackInvokedDispatcher;
+import android.graphics.drawable.GradientDrawable;
+import android.widget.ImageView;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.color.MaterialColors;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -39,14 +45,14 @@ import java.util.Set;
  * it). The sessions live in {@link SessionService}, and survive the window;
  * more windows can be opened, each with its own tabs.
  */
-public class TerminalActivity extends Activity
+public class TerminalActivity extends AppCompatActivity
         implements TerminalViewClient, SessionService.Listener {
     private static final String TAG = "LinuxTerminal";
     static final String EXTRA_WINDOW = "org.linuxtabp11.linuxcontainer.terminal.WINDOW";
     private static final int MIN_FONT_SP = 6;
     private static final int MAX_FONT_SP = 40;
-    private static final int TAB_COLOR = 0xFF212121;
-    private static final int TAB_SELECTED_COLOR = 0xFF37474F;
+    /* The tab in view is part of the terminal: the same black */
+    private static final int TERMINAL_COLOR = Color.BLACK;
 
     private TerminalView mTerminalView;
     private TextView mMessage;
@@ -92,26 +98,34 @@ public class TerminalActivity extends Activity
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
+        /* Behind the system bars, the color of the tab bar; the terminal is black */
+        root.setBackgroundColor(color(R.attr.colorSurfaceContainer));
 
-        /* Tabs, then "new tab" and "new window" */
+        /*
+         * Tabs as tabs (rounded on top, the one in view joined to the
+         * terminal), then new tab, new window and the containers
+         */
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(TAB_COLOR);
+        bar.setGravity(Gravity.BOTTOM);
+        bar.setBackgroundColor(color(R.attr.colorSurfaceContainer));
+        bar.setPadding(dp(8), dp(8), dp(4), 0);
         HorizontalScrollView tabsScroll = new HorizontalScrollView(this);
         tabsScroll.setHorizontalScrollBarEnabled(false);
         mTabs = new LinearLayout(this);
         mTabs.setOrientation(LinearLayout.HORIZONTAL);
+        mTabs.setGravity(Gravity.BOTTOM);
         tabsScroll.addView(mTabs);
         bar.addView(tabsScroll, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        barButton(bar, "+", R.string.new_tab, v -> newTab());
-        barButton(bar, "⧉", R.string.new_window, v -> newWindow());
-        barButton(bar, "☰", R.string.containers, v ->
+        barButton(bar, R.drawable.ic_add, R.string.new_tab, v -> newTab());
+        barButton(bar, R.drawable.ic_new_window, R.string.new_window, v -> newWindow());
+        barButton(bar, R.drawable.ic_list, R.string.containers, v ->
                 startActivity(new Intent(this, ContainersActivity.class)));
         root.addView(bar);
 
         FrameLayout screen = new FrameLayout(this);
+        screen.setBackgroundColor(TERMINAL_COLOR);
         root.addView(screen, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         mTerminalView = new TerminalView(this, null);
@@ -122,7 +136,7 @@ public class TerminalActivity extends Activity
         screen.addView(mTerminalView);
         mMessage = new TextView(this);
         mMessage.setGravity(Gravity.CENTER);
-        mMessage.setTextColor(Color.WHITE);
+        mMessage.setTextColor(color(R.attr.colorOnSurface));
         mMessage.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         mMessage.setVisibility(View.GONE);
         screen.addView(mMessage);
@@ -154,14 +168,16 @@ public class TerminalActivity extends Activity
          * window closes with its own button. Gestures come as this callback,
          * not as a key, to apps of this SDK.
          */
-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                    if (mCurrent != null && mCurrent.isRunning()) {
-                        mCurrent.writeCodePoint(false, 27);
-                    } else {
-                        finish();
-                    }
-                });
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (mCurrent != null && mCurrent.isRunning()) {
+                    mCurrent.writeCodePoint(false, 27);
+                } else {
+                    finish();
+                }
+            }
+        });
     }
 
     @Override
@@ -248,45 +264,60 @@ public class TerminalActivity extends Activity
     }
 
     private View tab(TerminalSession session, String title) {
+        boolean selected = session == mCurrent;
         LinearLayout tab = new LinearLayout(this);
         tab.setOrientation(LinearLayout.HORIZONTAL);
         tab.setGravity(Gravity.CENTER_VERTICAL);
-        tab.setBackgroundColor(session == mCurrent ? TAB_SELECTED_COLOR : TAB_COLOR);
-        tab.setPadding(dp(12), 0, dp(4), 0);
+        /* Rounded on top only: it stands on the terminal */
+        GradientDrawable shape = new GradientDrawable();
+        float r = dp(12);
+        shape.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
+        shape.setColor(selected ? TERMINAL_COLOR
+                : color(R.attr.colorSurfaceContainerHighest));
+        tab.setBackground(shape);
+        tab.setPadding(dp(16), 0, dp(4), 0);
         TextView label = new TextView(this);
         label.setText(title);
-        label.setTextColor(Color.WHITE);
+        label.setTextColor(color(selected ? R.attr.colorOnSurface
+                : R.attr.colorOnSurfaceVariant));
         label.setSingleLine(true);
         label.setMaxWidth(dp(220));
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tab.addView(label);
-        TextView close = new TextView(this);
-        close.setText("×");
-        close.setTextColor(0xFFB0BEC5);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        close.setPadding(dp(10), 0, dp(8), 0);
+        ImageView close = new ImageView(this);
+        close.setImageResource(R.drawable.ic_close);
+        close.setImageTintList(android.content.res.ColorStateList.valueOf(
+                color(R.attr.colorOnSurfaceVariant)));
+        close.setPadding(dp(8), dp(8), dp(8), dp(8));
         close.setContentDescription(getString(R.string.close_tab));
         close.setOnClickListener(v -> mService.closeSession(session));
-        tab.addView(close);
-        tab.setMinimumHeight(dp(40));
+        TypedValue ripple = new TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        close.setBackgroundResource(ripple.resourceId);
+        tab.addView(close, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+        lp.setMarginEnd(dp(4));
+        tab.setLayoutParams(lp);
         tab.setOnClickListener(v -> select(session));
         tab.setFocusable(false);
         return tab;
     }
 
-    private void barButton(LinearLayout bar, String text, int description,
+    private void barButton(LinearLayout bar, int icon, int description,
             View.OnClickListener onClick) {
-        TextView b = new TextView(this);
-        b.setText(text);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        b.setGravity(Gravity.CENTER);
-        b.setMinWidth(dp(48));
-        b.setMinHeight(dp(40));
+        MaterialButton b = new MaterialButton(this, null,
+                R.attr.materialIconButtonStyle);
+        b.setIconResource(icon);
         b.setContentDescription(getString(description));
+        b.setTooltipText(getString(description));
         b.setFocusable(false);
         b.setOnClickListener(onClick);
         bar.addView(b);
+    }
+
+    private int color(int attr) {
+        return MaterialColors.getColor(this, attr, Color.GRAY);
     }
 
     private void showMessage(String text) {
