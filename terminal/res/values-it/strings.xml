@@ -18,4 +18,25 @@
     </plurals>
     <string name="fgs_purpose">Mantiene attive le sessioni di terminale dei container Linux</string>
     <string name="error">Impossibile aprire il terminale:\n<xliff:g id="error">%1$s</xliff:g></string>
+    <string name="containers">Container Linux</string>
+    <string name="new_container">Nuovo container</string>
+    <string name="container_name">Nome</string>
+    <string name="container_size">Dimensione (GB)</string>
+    <string name="create">Crea</string>
+    <string name="creating">Creazione di <xliff:g id="name">%1$s</xliff:g></string>
+    <string name="downloading">Download… <xliff:g id="percent">%1$d</xliff:g>%%</string>
+    <string name="unpacking">Estrazione…</string>
+    <string name="unpacking_mb">Estrazione… <xliff:g id="mb">%1$d</xliff:g> MB</string>
+    <string name="create_failed">Impossibile creare <xliff:g id="name">%1$s</xliff:g></string>
+    <string name="open">Apri</string>
+    <string name="start">Avvia</string>
+    <string name="stop">Ferma</string>
+    <string name="delete">Elimina</string>
+    <string name="delete_title">Eliminare <xliff:g id="name">%1$s</xliff:g>?</string>
+    <string name="delete_message">Il container e tutti i suoi file vengono eliminati.</string>
+    <string name="state_running">In esecuzione</string>
+    <string name="state_starting">Avvio</string>
+    <string name="state_stopping">Arresto</string>
+    <string name="state_stopped">Fermo</string>
+    <string name="state_error">Errore</string>
 </resources>

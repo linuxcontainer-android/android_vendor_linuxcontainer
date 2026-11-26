@@ -40,7 +40,7 @@ public class SessionService extends Service implements TerminalSessionClient {
     private static final String TAG = "LinuxTerminal";
     private static final String SERVICE = "linuxcontainer";
     private static final String DEFAULT_CONTAINER = "debian";
-    private static final String USER = "user";
+    static final String USER = "user";
     private static final int TRANSCRIPT_ROWS = 2000;
     private static final String CHANNEL = "sessions";
     private static final int NOTIFICATION_ID = 1;
@@ -123,8 +123,18 @@ public class SessionService extends Service implements TerminalSessionClient {
         notifyChanged();
     }
 
-    /** Opens a new session for WINDOW, starting the container if needed. */
-    void openSession(int window) {
+    /** The container of a session, or null. */
+    String containerOf(TerminalSession session) {
+        for (Entry e : mEntries) if (e.session == session) return e.container;
+        return null;
+    }
+
+    /**
+     * Opens a new session for WINDOW, starting the container if needed: on
+     * CONTAINER (null: debian, or the first one), for USER (null: the usual
+     * one), running COMMAND (null: a login shell).
+     */
+    void openSession(int window, String container, String user, String command) {
         new Thread(() -> {
             try {
                 IBinder binder = ServiceManager.checkService(SERVICE);
@@ -138,16 +148,20 @@ public class SessionService extends Service implements TerminalSessionClient {
                     failed(getString(R.string.no_container));
                     return;
                 }
-                String name = Arrays.asList(names).contains(DEFAULT_CONTAINER)
-                        ? DEFAULT_CONTAINER : names[0];
+                String name = container;
+                if (name == null || !Arrays.asList(names).contains(name)) {
+                    name = Arrays.asList(names).contains(DEFAULT_CONTAINER)
+                            ? DEFAULT_CONTAINER : names[0];
+                }
                 if (service.getState(name) != ContainerState.RUNNING) service.start(name);
-                org.linuxtabp11.linuxcontainer.TerminalSession ts =
-                        service.openTerminal(name, USER, 80, 24);
+                org.linuxtabp11.linuxcontainer.TerminalSession ts = service.openTerminal(
+                        name, user != null ? user : USER, command, 80, 24);
+                final String opened = name;
                 mMain.post(() -> {
                     TerminalSession s = new TerminalSession(
                             new ContainerPty(ts.pty), TRANSCRIPT_ROWS, this);
-                    s.mSessionName = name;
-                    mEntries.add(new Entry(s, name, window));
+                    s.mSessionName = opened;
+                    mEntries.add(new Entry(s, opened, window));
                     updateForeground();
                     notifyChanged();
                 });

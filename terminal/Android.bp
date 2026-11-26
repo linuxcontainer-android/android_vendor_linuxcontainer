@@ -45,6 +45,7 @@ android_app {
     static_libs: [
         "linuxterminal-termux-view",
         "org.linuxtabp11.linuxcontainer-java",
+        "xz-java",
     ],
     jni_libs: ["liblinuxterminal_jni"],
     // In the APK: an update installed with adb finds it too

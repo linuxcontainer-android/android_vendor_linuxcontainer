@@ -99,6 +99,8 @@ public class TerminalActivity extends Activity
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         barButton(bar, "+", R.string.new_tab, v -> newTab());
         barButton(bar, "⧉", R.string.new_window, v -> newWindow());
+        barButton(bar, "☰", R.string.containers, v ->
+                startActivity(new Intent(this, ContainersActivity.class)));
         root.addView(bar);
 
         FrameLayout screen = new FrameLayout(this);
@@ -161,7 +163,9 @@ public class TerminalActivity extends Activity
         if (mService == null) return;
         mOpening = true;
         if (mCurrent == null) showMessage(getString(R.string.starting));
-        mService.openSession(mWindow);
+        /* On the container of the tab in view */
+        mService.openSession(mWindow,
+                mCurrent != null ? mService.containerOf(mCurrent) : null, null, null);
     }
 
     private void newWindow() {
