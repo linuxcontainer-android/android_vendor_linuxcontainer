@@ -35,13 +35,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ContainersActivity"
-            android:exported="false"
-            android:label="@string/containers"
-            android:theme="@style/Theme.LinuxTerminal.Containers"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden" />
-
         <!-- The files of the containers, in Files -->
         <provider
             android:name=".ContainerDocumentsProvider"

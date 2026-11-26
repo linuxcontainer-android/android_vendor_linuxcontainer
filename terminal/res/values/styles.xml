@@ -13,7 +13,4 @@
         <item name="android:windowBackground">@android:color/black</item>
     </style>
 
-    <!-- The containers screen: Material 3, the colors of the wallpaper -->
-    <style name="Theme.LinuxTerminal.Containers"
-        parent="Theme.Material3.DynamicColors.DayNight.NoActionBar" />
 </resources>

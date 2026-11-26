@@ -64,4 +64,6 @@
     <string name="move_tab">Move to a new window</string>
     <string name="tab_name">Tab name</string>
     <string name="reset_tab_name">Automatic</string>
+    <string name="loading_images">Getting the distributions…</string>
+    <string name="tab_containers">Containers</string>
 </resources>

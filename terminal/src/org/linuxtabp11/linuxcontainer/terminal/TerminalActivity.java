@@ -63,8 +63,9 @@ public class TerminalActivity extends AppCompatActivity
     private int mWindow;
     private SessionService mService;
     private TerminalSession mCurrent;
-    /* Looking for a container to open: no tabs is not a reason to close */
-    private boolean mChoosing;
+    /* The containers, the first tab (it cannot be closed) */
+    private ContainersPanel mPanel;
+    private boolean mShowingContainers;
     /* The sessions this window has shown: a new one (from here or elsewhere) gets the view */
     private final Set<TerminalSession> mKnown = new HashSet<>();
 
@@ -76,10 +77,11 @@ public class TerminalActivity extends AppCompatActivity
             if (!mService.sessionsOf(mWindow).isEmpty()) {
                 onSessionsChanged();
             } else if (mService.opening(mWindow)) {
-                /* A tab on its way (from the containers screen) */
+                /* A tab on its way */
                 showMessage(getString(R.string.starting));
             } else {
-                chooseContainer();
+                /* Nothing is opened, nor started, behind the user's back: the containers */
+                showContainers();
             }
         }
 
@@ -120,8 +122,6 @@ public class TerminalActivity extends AppCompatActivity
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         barButton(bar, R.drawable.ic_add, R.string.new_tab, v -> newTab());
         barButton(bar, R.drawable.ic_new_window, R.string.new_window, v -> newWindow());
-        barButton(bar, R.drawable.ic_list, R.string.containers, v ->
-                startActivity(new Intent(this, ContainersActivity.class)));
         root.addView(bar);
 
         FrameLayout screen = new FrameLayout(this);
@@ -140,6 +140,21 @@ public class TerminalActivity extends AppCompatActivity
         mMessage.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         mMessage.setVisibility(View.GONE);
         screen.addView(mMessage);
+        mPanel = new ContainersPanel(this, new ContainersPanel.Host() {
+            @Override
+            public SessionService sessions() {
+                return mService;
+            }
+
+            @Override
+            public void openTerminal(String container) {
+                if (mService == null) return;
+                showMessage(getString(R.string.starting));
+                mService.openSession(mWindow, container, null, null);
+            }
+        });
+        mPanel.view().setVisibility(View.GONE);
+        screen.addView(mPanel.view());
 
         /* The keys the soft keyboard lacks: shown with it, not with a hardware keyboard */
         mExtraKeys = new ExtraKeysBar(this, mTerminalView);
@@ -153,8 +168,8 @@ public class TerminalActivity extends AppCompatActivity
                     WindowInsets.Type.systemBars() | WindowInsets.Type.ime()
                             | WindowInsets.Type.displayCutout());
             v.setPadding(i.left, i.top, i.right, i.bottom);
-            mExtraKeys.setVisibility(
-                    insets.isVisible(WindowInsets.Type.ime()) ? View.VISIBLE : View.GONE);
+            mExtraKeys.setVisibility(insets.isVisible(WindowInsets.Type.ime())
+                    && !mShowingContainers ? View.VISIBLE : View.GONE);
             return WindowInsets.CONSUMED;
         });
         setContentView(root);
@@ -171,7 +186,7 @@ public class TerminalActivity extends AppCompatActivity
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (mCurrent != null && mCurrent.isRunning()) {
+                if (!mShowingContainers && mCurrent != null && mCurrent.isRunning()) {
                     mCurrent.writeCodePoint(false, 27);
                 } else {
                     finish();
@@ -187,7 +202,14 @@ public class TerminalActivity extends AppCompatActivity
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (mShowingContainers) mPanel.refresh();
+    }
+
+    @Override
     protected void onDestroy() {
+        mPanel.destroy();
         if (mService != null) {
             mService.removeListener(this);
             /* Closed for good: its tabs go to the main window */
@@ -197,38 +219,30 @@ public class TerminalActivity extends AppCompatActivity
         super.onDestroy();
     }
 
-    /* A new tab on the container of the tab in view, or a container to choose */
+    /* A new tab on the container of the terminal in view, or the containers to choose one */
     private void newTab() {
         if (mService == null) return;
-        String container = mCurrent != null ? mService.containerOf(mCurrent) : null;
+        String container = !mShowingContainers && mCurrent != null
+                ? mService.containerOf(mCurrent) : null;
         if (container == null) {
-            chooseContainer();
+            showContainers();
             return;
         }
         mService.openSession(mWindow, container, null, null);
     }
 
-    /*
-     * A window without tabs: on a running container, or none is started
-     * behind the user's back: the containers screen, to choose one
-     */
-    private void chooseContainer() {
-        mChoosing = true;
-        SessionService service = mService;
-        new Thread(() -> {
-            String running = service.firstRunning();
-            runOnUiThread(() -> {
-                mChoosing = false;
-                if (isDestroyed() || mService == null) return;
-                if (running != null) {
-                    showMessage(getString(R.string.starting));
-                    mService.openSession(mWindow, running, null, null);
-                } else {
-                    startActivity(new Intent(this, ContainersActivity.class));
-                    finish();
-                }
-            });
-        }, "LinuxTerminalChoose").start();
+    /* The containers tab in view: the list instead of the terminal */
+    private void showContainers() {
+        mShowingContainers = true;
+        mMessage.setVisibility(View.GONE);
+        mTerminalView.setVisibility(View.GONE);
+        mExtraKeys.setVisibility(View.GONE);
+        mPanel.view().setVisibility(View.VISIBLE);
+        getSystemService(InputMethodManager.class)
+                .hideSoftInputFromWindow(mTerminalView.getWindowToken(), 0);
+        setTitle(R.string.containers);
+        mPanel.refresh();
+        refreshTabs();
     }
 
     private void newWindow() {
@@ -241,6 +255,9 @@ public class TerminalActivity extends AppCompatActivity
 
     private void select(TerminalSession session) {
         mCurrent = session;
+        mShowingContainers = false;
+        mPanel.view().setVisibility(View.GONE);
+        mTerminalView.setVisibility(View.VISIBLE);
         mMessage.setVisibility(View.GONE);
         mTerminalView.attachSession(session);
         mTerminalView.requestFocus();
@@ -249,6 +266,7 @@ public class TerminalActivity extends AppCompatActivity
 
     private void refreshTabs() {
         mTabs.removeAllViews();
+        mTabs.addView(containersTab());
         if (mService == null) return;
         List<TerminalSession> sessions = mService.sessionsOf(mWindow);
         for (int i = 0; i < sessions.size(); i++) {
@@ -258,14 +276,53 @@ public class TerminalActivity extends AppCompatActivity
             if (title == null || title.isEmpty()) title = s.mSessionName + " " + (i + 1);
             mTabs.addView(tab(s, title));
         }
-        if (mCurrent != null) {
+        if (mCurrent != null && !mShowingContainers) {
             String title = mCurrent.getTitle();
             setTitle(title != null && !title.isEmpty() ? title : getString(R.string.app_name));
         }
     }
 
+    /* The first tab: the containers, which cannot be closed */
+    private View containersTab() {
+        LinearLayout tab = tabShape(mShowingContainers);
+        tab.setPadding(dp(12), 0, dp(16), 0);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_list);
+        icon.setImageTintList(android.content.res.ColorStateList.valueOf(color(mShowingContainers
+                ? R.attr.colorOnSurface : R.attr.colorOnSurfaceVariant)));
+        tab.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView label = new TextView(this);
+        label.setText(R.string.tab_containers);
+        label.setTextColor(color(mShowingContainers ? R.attr.colorOnSurface
+                : R.attr.colorOnSurfaceVariant));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        label.setPadding(dp(8), 0, 0, 0);
+        tab.addView(label);
+        tab.setOnClickListener(v -> showContainers());
+        tab.setFocusable(false);
+        return tab;
+    }
+
+    /* A tab: rounded on top only, it stands on what it shows */
+    private LinearLayout tabShape(boolean selected) {
+        LinearLayout tab = new LinearLayout(this);
+        tab.setOrientation(LinearLayout.HORIZONTAL);
+        tab.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable shape = new GradientDrawable();
+        float r = dp(12);
+        shape.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
+        shape.setColor(selected ? (mShowingContainers ? color(R.attr.colorSurface) : TERMINAL_COLOR)
+                : color(R.attr.colorSurfaceContainerHighest));
+        tab.setBackground(shape);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+        lp.setMarginEnd(dp(4));
+        tab.setLayoutParams(lp);
+        return tab;
+    }
+
     private View tab(TerminalSession session, String title) {
-        boolean selected = session == mCurrent;
+        boolean selected = session == mCurrent && !mShowingContainers;
         LinearLayout tab = new LinearLayout(this);
         tab.setOrientation(LinearLayout.HORIZONTAL);
         tab.setGravity(Gravity.CENTER_VERTICAL);
@@ -415,8 +472,9 @@ public class TerminalActivity extends AppCompatActivity
         List<TerminalSession> sessions = mService.sessionsOf(mWindow);
         if (sessions.isEmpty()) {
             mCurrent = null;
-            refreshTabs();
-            if (!mChoosing && !mService.opening(mWindow)) finish();
+            /* The last tab closed: back to the containers */
+            if (!mService.opening(mWindow)) showContainers();
+            else refreshTabs();
             return;
         }
         TerminalSession fresh = null;
@@ -430,7 +488,12 @@ public class TerminalActivity extends AppCompatActivity
             return;
         }
         if (mCurrent == null || !sessions.contains(mCurrent)) {
-            select(sessions.get(sessions.size() - 1));
+            if (mShowingContainers) {
+                mCurrent = sessions.get(sessions.size() - 1);
+                refreshTabs();
+            } else {
+                select(sessions.get(sessions.size() - 1));
+            }
             return;
         }
         refreshTabs();
@@ -444,8 +507,20 @@ public class TerminalActivity extends AppCompatActivity
     @Override
     public void onSessionStartFailed(int window, String message) {
         if (window != mWindow) return;
-        if (mCurrent == null) showMessage(message);
-        else Log.w(TAG, message);
+        mMessage.setVisibility(View.GONE);
+        com.google.android.material.snackbar.Snackbar.make(mPanel.view(), message,
+                com.google.android.material.snackbar.Snackbar.LENGTH_LONG).show();
+        if (mCurrent == null) showContainers();
+    }
+
+    @Override
+    public void onCreationsChanged() {
+        mPanel.onCreationsChanged();
+    }
+
+    @Override
+    public void onCreationFailed(String name, String message) {
+        mPanel.onCreationFailed(name, message);
     }
 
     /* TerminalViewClient */

@@ -22,6 +22,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -41,16 +42,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The containers: a card each, with its state and its actions (open a
- * terminal on it, start or stop it, its settings, delete it), and a new one
- * from an image of linuxcontainers.org. A container being created shows its
- * progress in its card (and in a notification: the creation runs in
- * SessionService, whatever happens to this screen).
+ * The containers, the first tab of every terminal window (it cannot be
+ * closed): a card each, with its state and its actions (open a terminal on
+ * it, start or stop it, its settings, delete it), and a new one from an image
+ * of linuxcontainers.org. A container being created shows its progress in its
+ * card (and in a notification: the creation runs in SessionService).
  */
-public class ContainersActivity extends AppCompatActivity implements SessionService.Listener {
+final class ContainersPanel {
     private static final String TAG = "LinuxTerminal";
     private static final String SERVICE = "linuxcontainer";
     private static final long DEFAULT_SIZE_GB = 8;
+
+    /** The window the panel is in. */
+    interface Host {
+        /** The sessions service, or null until bound. */
+        SessionService sessions();
+
+        /** A tab of this window on a container. */
+        void openTerminal(String container);
+    }
 
     /** A row: a container, or one being created (CREATION set). */
     private static final class Item {
@@ -62,17 +72,18 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         SessionService.Creation creation;
     }
 
+    private final AppCompatActivity mActivity;
+    private final Host mHost;
+    private final View mRoot;
     private ILinuxContainerService mContainers;
-    private SessionService mSessions;
     private final List<Item> mItems = new ArrayList<>();
     private final Adapter mAdapter = new Adapter();
-    private TextView mEmpty;
-    private View mRoot;
+    private final TextView mEmpty;
 
     private final ILinuxContainerCallback mCallback = new ILinuxContainerCallback.Stub() {
         @Override
         public void onStateChanged(String name, int state) {
-            runOnUiThread(() -> refresh());
+            mActivity.runOnUiThread(() -> refresh());
         }
 
         @Override
@@ -80,30 +91,15 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         }
     };
 
-    private final ServiceConnection mConnection = new ServiceConnection() {
-        @Override
-        public void onServiceConnected(ComponentName name, IBinder binder) {
-            mSessions = ((SessionService.LocalBinder) binder).getService();
-            mSessions.addListener(ContainersActivity.this);
-            refresh();
-        }
-
-        @Override
-        public void onServiceDisconnected(ComponentName name) {
-            mSessions = null;
-        }
-    };
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        setContentView(R.layout.containers_activity);
-        mRoot = findViewById(android.R.id.content);
-        RecyclerView list = findViewById(R.id.list);
-        list.setLayoutManager(new LinearLayoutManager(this));
+    ContainersPanel(AppCompatActivity activity, Host host) {
+        mActivity = activity;
+        mHost = host;
+        mRoot = LayoutInflater.from(activity).inflate(R.layout.containers_panel, null);
+        RecyclerView list = mRoot.findViewById(R.id.list);
+        list.setLayoutManager(new LinearLayoutManager(activity));
         list.setAdapter(mAdapter);
-        mEmpty = findViewById(R.id.empty);
-        ExtendedFloatingActionButton create = findViewById(R.id.create);
+        mEmpty = mRoot.findViewById(R.id.empty);
+        ExtendedFloatingActionButton create = mRoot.findViewById(R.id.create);
         create.setOnClickListener(v -> showCreate());
 
         IBinder binder = ServiceManager.checkService(SERVICE);
@@ -119,33 +115,23 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         } catch (Exception e) {
             Log.w(TAG, "registerCallback", e);
         }
-        /* Started, so that a creation goes on when this screen goes */
-        Intent service = new Intent(this, SessionService.class);
-        bindService(service, mConnection, Context.BIND_AUTO_CREATE);
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        refresh();
+    View view() {
+        return mRoot;
     }
 
-    @Override
-    protected void onDestroy() {
-        if (mContainers != null) {
-            try {
-                mContainers.unregisterCallback(mCallback);
-            } catch (Exception e) {
-                Log.w(TAG, "unregisterCallback", e);
-            }
-            if (mSessions != null) mSessions.removeListener(this);
-            unbindService(mConnection);
+    void destroy() {
+        if (mContainers == null) return;
+        try {
+            mContainers.unregisterCallback(mCallback);
+        } catch (Exception e) {
+            Log.w(TAG, "unregisterCallback", e);
         }
-        super.onDestroy();
     }
 
     /* The containers and their states (off the main thread), with the creations */
-    private void refresh() {
+    void refresh() {
         if (mContainers == null) return;
         background(() -> {
             String[] names = mContainers.listContainers();
@@ -155,7 +141,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 Item item = new Item();
                 item.name = name;
                 item.state = mContainers.getState(name);
-                item.distribution = Distributions.of(this, name);
+                item.distribution = Distributions.of(mActivity, name);
                 try {
                     long[] usage = mContainers.getDiskUsage(name);
                     item.used = usage[0];
@@ -165,15 +151,15 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 }
                 items.add(item);
             }
-            runOnUiThread(() -> {
-                if (mSessions != null) {
-                    for (SessionService.Creation c : mSessions.creations()) {
+            mActivity.runOnUiThread(() -> {
+                if (mHost.sessions() != null) {
+                    for (SessionService.Creation c : mHost.sessions().creations()) {
                         Item item = null;
                         for (Item i : items) if (i.name.equals(c.name)) item = i;
                         if (item == null) {
                             item = new Item();
                             item.name = c.name;
-                            item.distribution = Distributions.of(this, c.name);
+                            item.distribution = Distributions.of(mActivity, c.name);
                             items.add(item);
                         }
                         item.creation = c;
@@ -188,40 +174,21 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         });
     }
 
-    /* SessionService.Listener */
+    /* From the window (it listens to SessionService) */
 
-    @Override
-    public void onSessionsChanged() {
-    }
-
-    @Override
-    public void onTextChanged(com.termux.terminal.TerminalSession session) {
-    }
-
-    @Override
-    public void onSessionStartFailed(int window, String message) {
-    }
-
-    @Override
-    public void onCreationsChanged() {
+    void onCreationsChanged() {
         refresh();
     }
 
-    @Override
-    public void onCreationFailed(String name, String message) {
-        Snackbar.make(mRoot, getString(R.string.create_failed, name) + ": " + message,
+    void onCreationFailed(String name, String message) {
+        Snackbar.make(mRoot, mActivity.getString(R.string.create_failed, name) + ": " + message,
                 Snackbar.LENGTH_LONG).show();
     }
 
     /* Actions */
 
-    /* A tab in the main window, and back to it */
     private void openTerminal(String container) {
-        if (mSessions == null) return;
-        mSessions.openSession(SessionService.MAIN_WINDOW, container, null, null);
-        /* Opened from a terminal window, it is under this one; otherwise, open one */
-        if (isTaskRoot()) startActivity(new Intent(this, TerminalActivity.class));
-        finish();
+        mHost.openTerminal(container);
     }
 
     private void startStop(Item item) {
@@ -233,15 +200,15 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
     }
 
     private void confirmDelete(Item item) {
-        new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(mActivity)
                 .setIcon(R.drawable.ic_delete)
-                .setTitle(getString(R.string.delete_title, item.name))
+                .setTitle(mActivity.getString(R.string.delete_title, item.name))
                 .setMessage(R.string.delete_message)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.delete, (d, w) -> background(() -> {
                     if (item.state == ContainerState.RUNNING) mContainers.stop(item.name);
                     mContainers.deleteContainer(item.name);
-                    Distributions.forget(this, item.name);
+                    Distributions.forget(mActivity, item.name);
                     refresh();
                 }))
                 .show();
@@ -252,8 +219,8 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         boolean running = item.state == ContainerState.RUNNING;
         background(() -> {
             ContainerConfig config = mContainers.getConfig(item.name);
-            runOnUiThread(() -> {
-                View form = LayoutInflater.from(this).inflate(R.layout.settings_dialog, null);
+            mActivity.runOnUiThread(() -> {
+                View form = LayoutInflater.from(mActivity).inflate(R.layout.settings_dialog, null);
                 MaterialSwitch systemd = form.findViewById(R.id.systemd);
                 EditText memory = form.findViewById(R.id.memory);
                 EditText swap = form.findViewById(R.id.swap);
@@ -262,9 +229,9 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 memory.setText(String.valueOf(config.memoryMaxBytes >> 20));
                 swap.setText(String.valueOf(config.swapMaxBytes >> 20));
                 pids.setText(String.valueOf(config.pidsMax));
-                new MaterialAlertDialogBuilder(this)
+                new MaterialAlertDialogBuilder(mActivity)
                         .setIcon(R.drawable.ic_settings)
-                        .setTitle(getString(R.string.settings_title, item.name))
+                        .setTitle(mActivity.getString(R.string.settings_title, item.name))
                         .setView(form)
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -276,7 +243,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                             background(() -> {
                                 mContainers.setConfig(item.name, c);
                                 if (running && c.systemd != config.systemd) {
-                                    runOnUiThread(() -> Snackbar.make(mRoot,
+                                    mActivity.runOnUiThread(() -> Snackbar.make(mRoot,
                                             R.string.restart_for_init,
                                             Snackbar.LENGTH_LONG).show());
                                 }
@@ -292,7 +259,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
             "edge", "snapshot", "unstable", "sisyphus", "forky", "tumbleweed", "10-stream");
 
     private void showCreate() {
-        View form = LayoutInflater.from(this).inflate(R.layout.create_dialog, null);
+        View form = LayoutInflater.from(mActivity).inflate(R.layout.create_dialog, null);
         AutoCompleteTextView distributions = form.findViewById(R.id.distribution);
         AutoCompleteTextView versions = form.findViewById(R.id.version);
         com.google.android.material.textfield.TextInputLayout versionLayout =
@@ -302,7 +269,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         size.setText(String.valueOf(DEFAULT_SIZE_GB));
         LxcImages.Image[] chosen = new LxcImages.Image[1];
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(mActivity)
                 .setIcon(R.drawable.ic_add)
                 .setTitle(R.string.new_container)
                 .setView(form)
@@ -312,6 +279,8 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         dialog.show();
         Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         ok.setEnabled(false);
+        View loading = form.findViewById(R.id.loading);
+        View fields = form.findViewById(R.id.fields);
 
         background(() -> {
             /* The images by distribution, the distributions by the name people know */
@@ -324,15 +293,15 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
             List<String> ids = new ArrayList<>(byDistribution.keySet());
             List<String> names = new ArrayList<>();
             for (String id : ids) names.add(Distributions.name(id));
-            runOnUiThread(() -> {
-                distributions.setAdapter(new ArrayAdapter<>(this,
+            mActivity.runOnUiThread(() -> {
+                distributions.setAdapter(new ArrayAdapter<>(mActivity,
                         android.R.layout.simple_list_item_1, names));
                 Runnable[] pickVersion = new Runnable[1];
                 java.util.function.Consumer<String> pickDistribution = id -> {
                     List<LxcImages.Image> releases = byDistribution.get(id);
                     List<String> labels = new ArrayList<>();
                     for (LxcImages.Image i : releases) labels.add(i.release);
-                    versions.setAdapter(new ArrayAdapter<>(this,
+                    versions.setAdapter(new ArrayAdapter<>(mActivity,
                             android.R.layout.simple_list_item_1, labels));
                     /* The newest stable release */
                     LxcImages.Image best = releases.get(releases.size() - 1);
@@ -348,13 +317,13 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 pickVersion[0] = () -> {
                     LxcImages.Image image = chosen[0];
                     name.setText(freeName(image.defaultName()));
-                    versionLayout.setHelperText(getString(R.string.download_size_unknown));
+                    versionLayout.setHelperText(mActivity.getString(R.string.download_size_unknown));
                     new Thread(() -> {
                         long bytes = LxcImages.downloadSize(image);
-                        runOnUiThread(() -> {
+                        mActivity.runOnUiThread(() -> {
                             if (chosen[0] != image || bytes < 0) return;
-                            versionLayout.setHelperText(getString(R.string.download_size,
-                                    android.text.format.Formatter.formatShortFileSize(this, bytes)));
+                            versionLayout.setHelperText(mActivity.getString(R.string.download_size,
+                                    android.text.format.Formatter.formatShortFileSize(mActivity, bytes)));
                         });
                     }, "LinuxTerminalSize").start();
                 };
@@ -368,6 +337,8 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 String first = ids.contains("debian") ? "debian" : ids.get(0);
                 distributions.setText(Distributions.name(first), false);
                 pickDistribution.accept(first);
+                loading.setVisibility(View.GONE);
+                fields.setVisibility(View.VISIBLE);
                 ok.setEnabled(true);
             });
         });
@@ -375,11 +346,11 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         ok.setOnClickListener(v -> {
             String n = name.getText().toString().trim();
             long gb = parse(size);
-            if (chosen[0] == null || n.isEmpty() || gb < 1 || mSessions == null) return;
+            if (chosen[0] == null || n.isEmpty() || gb < 1 || mHost.sessions() == null) return;
             dialog.dismiss();
             /* Off this screen: in the service, its progress here and in a notification */
-            startForegroundService(new Intent(this, SessionService.class));
-            mSessions.createContainer(chosen[0], n, gb << 30);
+            mActivity.startForegroundService(new Intent(mActivity, SessionService.class));
+            mHost.sessions().createContainer(chosen[0], n, gb << 30);
         });
     }
 
@@ -406,23 +377,23 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         if (item.creation != null) return item.creation.status;
         String state = stateName(item);
         if (item.used < 0) return state;
-        return getString(R.string.state_and_usage, state,
-                android.text.format.Formatter.formatShortFileSize(this, item.used),
-                android.text.format.Formatter.formatShortFileSize(this, item.size));
+        return mActivity.getString(R.string.state_and_usage, state,
+                android.text.format.Formatter.formatShortFileSize(mActivity, item.used),
+                android.text.format.Formatter.formatShortFileSize(mActivity, item.size));
     }
 
     private String stateName(Item item) {
         switch (item.state) {
             case ContainerState.RUNNING:
-                return getString(R.string.state_running);
+                return mActivity.getString(R.string.state_running);
             case ContainerState.STARTING:
-                return getString(R.string.state_starting);
+                return mActivity.getString(R.string.state_starting);
             case ContainerState.STOPPING:
-                return getString(R.string.state_stopping);
+                return mActivity.getString(R.string.state_stopping);
             case ContainerState.ERROR:
-                return getString(R.string.state_error);
+                return mActivity.getString(R.string.state_error);
             default:
-                return getString(R.string.state_stopped);
+                return mActivity.getString(R.string.state_stopped);
         }
     }
 
@@ -436,7 +407,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 task.run();
             } catch (Exception e) {
                 Log.e(TAG, "containers", e);
-                runOnUiThread(() -> Snackbar.make(mRoot,
+                mActivity.runOnUiThread(() -> Snackbar.make(mRoot,
                         e.getMessage() != null ? e.getMessage() : e.toString(),
                         Snackbar.LENGTH_LONG).show());
             }
@@ -501,7 +472,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
             boolean busy = item.state == ContainerState.STARTING
                     || item.state == ContainerState.STOPPING;
             h.startStop.setIconResource(running ? R.drawable.ic_stop : R.drawable.ic_play);
-            String label = getString(running ? R.string.stop : R.string.start);
+            String label = mActivity.getString(running ? R.string.stop : R.string.start);
             h.startStop.setContentDescription(label);
             h.startStop.setTooltipText(label);
             h.startStop.setEnabled(!busy);

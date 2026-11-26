@@ -271,21 +271,6 @@ public class SessionService extends Service implements TerminalSessionClient {
         mOpening.merge(window, -1, Integer::sum);
     }
 
-    /** A running container, or null: blocking, off the main thread. */
-    String firstRunning() {
-        IBinder binder = ServiceManager.checkService(SERVICE);
-        if (binder == null) return null;
-        try {
-            ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
-            for (String name : service.listContainers()) {
-                if (service.getState(name) == ContainerState.RUNNING) return name;
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "firstRunning", e);
-        }
-        return null;
-    }
-
     private Entry entryOf(TerminalSession session) {
         for (Entry e : mEntries) if (e.session == session) return e;
         return null;
@@ -455,8 +440,8 @@ public class SessionService extends Service implements TerminalSessionClient {
     }
 
     private Notification creationNotification(Creation c) {
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, ContainersActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        /* The main window: its containers tab shows the progress */
+        PendingIntent open = PendingIntent.getActivity(this, 2, mainWindowIntent(),
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL_CREATING)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)

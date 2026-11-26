@@ -64,4 +64,6 @@
     <string name="move_tab">Sposta in una nuova finestra</string>
     <string name="tab_name">Nome della scheda</string>
     <string name="reset_tab_name">Automatico</string>
+    <string name="loading_images">Recupero delle distribuzioni…</string>
+    <string name="tab_containers">Container</string>
 </resources>
