@@ -253,7 +253,8 @@ public class TerminalActivity extends AppCompatActivity
         List<TerminalSession> sessions = mService.sessionsOf(mWindow);
         for (int i = 0; i < sessions.size(); i++) {
             TerminalSession s = sessions.get(i);
-            String title = s.getTitle();
+            String title = mService.titleOf(s);
+            if (title == null) title = s.getTitle();
             if (title == null || title.isEmpty()) title = s.mSessionName + " " + (i + 1);
             mTabs.addView(tab(s, title));
         }
@@ -300,8 +301,75 @@ public class TerminalActivity extends AppCompatActivity
         lp.setMarginEnd(dp(4));
         tab.setLayoutParams(lp);
         tab.setOnClickListener(v -> select(session));
+        /* Its menu: long press, or the secondary button of the touchpad */
+        tab.setOnLongClickListener(v -> {
+            tabMenu(v, session);
+            return true;
+        });
+        tab.setOnContextClickListener(v -> {
+            tabMenu(v, session);
+            return true;
+        });
         tab.setFocusable(false);
         return tab;
+    }
+
+    private void tabMenu(View anchor, TerminalSession session) {
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, R.string.rename_tab);
+        menu.getMenu().add(0, 2, 1, R.string.duplicate_tab);
+        menu.getMenu().add(0, 3, 2, R.string.move_tab);
+        menu.getMenu().add(0, 4, 3, R.string.close_tab);
+        menu.setOnMenuItemClickListener(item -> {
+            if (mService == null) return true;
+            switch (item.getItemId()) {
+                case 1:
+                    renameTab(session);
+                    break;
+                case 2:
+                    mService.openSession(mWindow, mService.containerOf(session), null, null);
+                    break;
+                case 3:
+                    /* Its own window: the tab goes there, as it is */
+                    int window = mService.newWindowId();
+                    mService.move(session, window);
+                    startActivity(new Intent(this, TerminalActivity.class)
+                            .putExtra(EXTRA_WINDOW, window)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+                                    | Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
+                    break;
+                default:
+                    mService.closeSession(session);
+            }
+            return true;
+        });
+        menu.show();
+    }
+
+    private void renameTab(TerminalSession session) {
+        com.google.android.material.textfield.TextInputLayout layout =
+                new com.google.android.material.textfield.TextInputLayout(this);
+        layout.setHint(getString(R.string.tab_name));
+        com.google.android.material.textfield.TextInputEditText edit =
+                new com.google.android.material.textfield.TextInputEditText(layout.getContext());
+        edit.setSingleLine(true);
+        String current = mService.titleOf(session);
+        edit.setText(current != null ? current : session.getTitle());
+        /* Selected: typing replaces it */
+        edit.setSelectAllOnFocus(true);
+        edit.requestFocus();
+        layout.addView(edit);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(24), dp(8), dp(24), 0);
+        box.addView(layout);
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.rename_tab)
+                .setView(box)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(R.string.reset_tab_name, (d, w) -> mService.rename(session, null))
+                .setPositiveButton(android.R.string.ok, (d, w) ->
+                        mService.rename(session, edit.getText().toString().trim()))
+                .show();
     }
 
     private void barButton(LinearLayout bar, int icon, int description,

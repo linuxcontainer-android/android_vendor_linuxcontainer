@@ -9,14 +9,29 @@
     android:paddingTop="8dp">
 
     <com.google.android.material.textfield.TextInputLayout
-        android:id="@+id/image_layout"
+        android:id="@+id/distribution_layout"
         style="?attr/textInputOutlinedExposedDropdownMenuStyle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="@string/distribution">
 
         <AutoCompleteTextView
-            android:id="@+id/image"
+            android:id="@+id/distribution"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="none" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/version_layout"
+        style="?attr/textInputOutlinedExposedDropdownMenuStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="@string/version">
+
+        <AutoCompleteTextView
+            android:id="@+id/version"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:inputType="none" />

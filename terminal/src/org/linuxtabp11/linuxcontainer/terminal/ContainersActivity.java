@@ -55,7 +55,10 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
     /** A row: a container, or one being created (CREATION set). */
     private static final class Item {
         String name;
+        String distribution;
         int state = ContainerState.STOPPED;
+        long used = -1;
+        long size = -1;
         SessionService.Creation creation;
     }
 
@@ -152,6 +155,14 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 Item item = new Item();
                 item.name = name;
                 item.state = mContainers.getState(name);
+                item.distribution = Distributions.of(this, name);
+                try {
+                    long[] usage = mContainers.getDiskUsage(name);
+                    item.used = usage[0];
+                    item.size = usage[1];
+                } catch (Exception e) {
+                    Log.w(TAG, "getDiskUsage " + name, e);
+                }
                 items.add(item);
             }
             runOnUiThread(() -> {
@@ -162,6 +173,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                         if (item == null) {
                             item = new Item();
                             item.name = c.name;
+                            item.distribution = Distributions.of(this, c.name);
                             items.add(item);
                         }
                         item.creation = c;
@@ -229,6 +241,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
                 .setPositiveButton(R.string.delete, (d, w) -> background(() -> {
                     if (item.state == ContainerState.RUNNING) mContainers.stop(item.name);
                     mContainers.deleteContainer(item.name);
+                    Distributions.forget(this, item.name);
                     refresh();
                 }))
                 .show();
@@ -274,9 +287,16 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         });
     }
 
+    /* Releases that are not the stable one of their distribution */
+    private static final java.util.Set<String> DEVELOPMENT = java.util.Set.of(
+            "edge", "snapshot", "unstable", "sisyphus", "forky", "tumbleweed", "10-stream");
+
     private void showCreate() {
         View form = LayoutInflater.from(this).inflate(R.layout.create_dialog, null);
-        AutoCompleteTextView images = form.findViewById(R.id.image);
+        AutoCompleteTextView distributions = form.findViewById(R.id.distribution);
+        AutoCompleteTextView versions = form.findViewById(R.id.version);
+        com.google.android.material.textfield.TextInputLayout versionLayout =
+                form.findViewById(R.id.version_layout);
         EditText name = form.findViewById(R.id.name);
         EditText size = form.findViewById(R.id.size);
         size.setText(String.valueOf(DEFAULT_SIZE_GB));
@@ -294,21 +314,60 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         ok.setEnabled(false);
 
         background(() -> {
-            List<LxcImages.Image> list = LxcImages.list();
+            /* The images by distribution, the distributions by the name people know */
+            java.util.Map<String, List<LxcImages.Image>> byDistribution =
+                    new java.util.TreeMap<>((a, b) -> Distributions.name(a)
+                            .compareToIgnoreCase(Distributions.name(b)));
+            for (LxcImages.Image i : LxcImages.list()) {
+                byDistribution.computeIfAbsent(i.distribution, k -> new ArrayList<>()).add(i);
+            }
+            List<String> ids = new ArrayList<>(byDistribution.keySet());
+            List<String> names = new ArrayList<>();
+            for (String id : ids) names.add(Distributions.name(id));
             runOnUiThread(() -> {
-                images.setAdapter(new ArrayAdapter<>(this,
-                        android.R.layout.simple_list_item_1, list));
-                images.setOnItemClickListener((p, v, pos, id) -> {
-                    chosen[0] = list.get(pos);
-                    name.setText(freeName(chosen[0].defaultName()));
-                });
-                for (LxcImages.Image i : list) {
-                    if (i.distribution.equals("debian") && i.release.equals("trixie")) {
-                        chosen[0] = i;
-                        images.setText(i.toString(), false);
-                        name.setText(freeName(i.defaultName()));
+                distributions.setAdapter(new ArrayAdapter<>(this,
+                        android.R.layout.simple_list_item_1, names));
+                Runnable[] pickVersion = new Runnable[1];
+                java.util.function.Consumer<String> pickDistribution = id -> {
+                    List<LxcImages.Image> releases = byDistribution.get(id);
+                    List<String> labels = new ArrayList<>();
+                    for (LxcImages.Image i : releases) labels.add(i.release);
+                    versions.setAdapter(new ArrayAdapter<>(this,
+                            android.R.layout.simple_list_item_1, labels));
+                    /* The newest stable release */
+                    LxcImages.Image best = releases.get(releases.size() - 1);
+                    for (LxcImages.Image i : releases) {
+                        if (!DEVELOPMENT.contains(i.release.toLowerCase(java.util.Locale.ROOT))) {
+                            best = i;
+                        }
                     }
-                }
+                    chosen[0] = best;
+                    versions.setText(best.release, false);
+                    pickVersion[0].run();
+                };
+                pickVersion[0] = () -> {
+                    LxcImages.Image image = chosen[0];
+                    name.setText(freeName(image.defaultName()));
+                    versionLayout.setHelperText(getString(R.string.download_size_unknown));
+                    new Thread(() -> {
+                        long bytes = LxcImages.downloadSize(image);
+                        runOnUiThread(() -> {
+                            if (chosen[0] != image || bytes < 0) return;
+                            versionLayout.setHelperText(getString(R.string.download_size,
+                                    android.text.format.Formatter.formatShortFileSize(this, bytes)));
+                        });
+                    }, "LinuxTerminalSize").start();
+                };
+                distributions.setOnItemClickListener((p, v, pos, id) ->
+                        pickDistribution.accept(ids.get(pos)));
+                versions.setOnItemClickListener((p, v, pos, id) -> {
+                    String d = chosen[0].distribution;
+                    chosen[0] = byDistribution.get(d).get(pos);
+                    pickVersion[0].run();
+                });
+                String first = ids.contains("debian") ? "debian" : ids.get(0);
+                distributions.setText(Distributions.name(first), false);
+                pickDistribution.accept(first);
                 ok.setEnabled(true);
             });
         });
@@ -342,8 +401,17 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         }
     }
 
-    private String stateName(Item item) {
+    /* State, then the space it takes: "Running · 1.2 GB of 8 GB" */
+    private String summary(Item item) {
         if (item.creation != null) return item.creation.status;
+        String state = stateName(item);
+        if (item.used < 0) return state;
+        return getString(R.string.state_and_usage, state,
+                android.text.format.Formatter.formatShortFileSize(this, item.used),
+                android.text.format.Formatter.formatShortFileSize(this, item.size));
+    }
+
+    private String stateName(Item item) {
         switch (item.state) {
             case ContainerState.RUNNING:
                 return getString(R.string.state_running);
@@ -378,6 +446,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
     /* The cards */
 
     private static final class Holder extends RecyclerView.ViewHolder {
+        final TextView avatar;
         final TextView name;
         final TextView state;
         final LinearProgressIndicator progress;
@@ -389,6 +458,7 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
 
         Holder(View v) {
             super(v);
+            avatar = v.findViewById(R.id.avatar);
             name = v.findViewById(R.id.name);
             state = v.findViewById(R.id.state);
             progress = v.findViewById(R.id.progress);
@@ -412,7 +482,14 @@ public class ContainersActivity extends AppCompatActivity implements SessionServ
         public void onBindViewHolder(@NonNull Holder h, int position) {
             Item item = mItems.get(position);
             h.name.setText(item.name);
-            h.state.setText(stateName(item));
+            h.state.setText(summary(item));
+            /* The initial of the distribution, in its color */
+            String d = item.distribution;
+            h.avatar.setText((d != null ? Distributions.name(d) : item.name)
+                    .substring(0, 1).toUpperCase(java.util.Locale.ROOT));
+            h.avatar.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                    Distributions.color(d)));
+            h.avatar.setContentDescription(d != null ? Distributions.name(d) : null);
             boolean creating = item.creation != null;
             h.progress.setVisibility(creating ? View.VISIBLE : View.GONE);
             if (creating) {

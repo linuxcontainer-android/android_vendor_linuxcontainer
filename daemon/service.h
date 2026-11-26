@@ -38,6 +38,7 @@ class LinuxContainerService : public BnLinuxContainerService {
                            const ::android::os::ParcelFileDescriptor& rootfs,
                            int64_t sizeBytes) override;
     Status deleteContainer(const std::string& name) override;
+    Status getDiskUsage(const std::string& name, std::vector<int64_t>* usage) override;
     Status listFiles(const std::string& name, const std::string& user, const std::string& path,
                      std::vector<::org::linuxtabp11::linuxcontainer::FileEntry>* entries) override;
     Status statFile(const std::string& name, const std::string& user, const std::string& path,

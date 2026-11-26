@@ -48,6 +48,12 @@ interface ILinuxContainerService {
      */
     void createContainer(@utf8InCpp String name, in ParcelFileDescriptor rootfs, long sizeBytes);
 
+    /**
+     * The space of a container: [used, size] in bytes, what its image takes on
+     * the device (it grows as files are written) and its size.
+     */
+    long[] getDiskUsage(@utf8InCpp String name);
+
     /** Deletes a stopped container, with all its files. */
     void deleteContainer(@utf8InCpp String name);
 

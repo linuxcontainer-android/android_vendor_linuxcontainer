@@ -55,4 +55,13 @@
     <string name="created_text">Tocca per prepararlo in un terminale</string>
     <string name="state_creating">Creazione</string>
     <string name="channel_creating">Container in creazione</string>
+    <string name="state_and_usage"><xliff:g id="state">%1$s</xliff:g> · <xliff:g id="used">%2$s</xliff:g> di <xliff:g id="size">%3$s</xliff:g></string>
+    <string name="version">Versione</string>
+    <string name="download_size">Download: <xliff:g id="size">%1$s</xliff:g></string>
+    <string name="download_size_unknown">Download: …</string>
+    <string name="rename_tab">Rinomina</string>
+    <string name="duplicate_tab">Duplica</string>
+    <string name="move_tab">Sposta in una nuova finestra</string>
+    <string name="tab_name">Nome della scheda</string>
+    <string name="reset_tab_name">Automatico</string>
 </resources>

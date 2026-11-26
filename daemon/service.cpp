@@ -358,6 +358,18 @@ Status LinuxContainerService::createContainer(const std::string& name,
     return Status::ok();
 }
 
+Status LinuxContainerService::getDiskUsage(const std::string& name, std::vector<int64_t>* usage) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    struct stat st;
+    if (stat(Image(name).c_str(), &st) < 0)
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, name + ": " + strerror(errno));
+    /* The image is sparse: the blocks it has are what it takes */
+    *usage = {static_cast<int64_t>(st.st_blocks) * 512, static_cast<int64_t>(st.st_size)};
+    return Status::ok();
+}
+
 Status LinuxContainerService::deleteContainer(const std::string& name) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     if (!Exists(name))

@@ -55,4 +55,13 @@
     <string name="created_text">Tap to set it up in a terminal</string>
     <string name="state_creating">Creating</string>
     <string name="channel_creating">Containers being created</string>
+    <string name="state_and_usage"><xliff:g id="state">%1$s</xliff:g> · <xliff:g id="used">%2$s</xliff:g> of <xliff:g id="size">%3$s</xliff:g></string>
+    <string name="version">Version</string>
+    <string name="download_size">Download: <xliff:g id="size">%1$s</xliff:g></string>
+    <string name="download_size_unknown">Download: …</string>
+    <string name="rename_tab">Rename</string>
+    <string name="duplicate_tab">Duplicate</string>
+    <string name="move_tab">Move to a new window</string>
+    <string name="tab_name">Tab name</string>
+    <string name="reset_tab_name">Automatic</string>
 </resources>

@@ -86,6 +86,8 @@ public class SessionService extends Service implements TerminalSessionClient {
         final TerminalSession session;
         final String container;
         int window;
+        /* The name the user gave the tab, or null: the title the shell sets */
+        String title;
 
         Entry(TerminalSession session, String container, int window) {
             this.session = session;
@@ -164,6 +166,7 @@ public class SessionService extends Service implements TerminalSessionClient {
      */
     void createContainer(LxcImages.Image image, String name, long sizeBytes) {
         if (mCreations.containsKey(name)) return;
+        Distributions.remember(this, name, image.distribution);
         Creation creation = new Creation(name);
         creation.status = getString(R.string.downloading_short);
         mCreations.put(name, creation);
@@ -281,6 +284,33 @@ public class SessionService extends Service implements TerminalSessionClient {
             Log.w(TAG, "firstRunning", e);
         }
         return null;
+    }
+
+    private Entry entryOf(TerminalSession session) {
+        for (Entry e : mEntries) if (e.session == session) return e;
+        return null;
+    }
+
+    /** The name the user gave a tab, or null. */
+    String titleOf(TerminalSession session) {
+        Entry e = entryOf(session);
+        return e != null ? e.title : null;
+    }
+
+    /** Names a tab (null or empty: the title the shell sets again). */
+    void rename(TerminalSession session, String title) {
+        Entry e = entryOf(session);
+        if (e == null) return;
+        e.title = title == null || title.isEmpty() ? null : title;
+        notifyChanged();
+    }
+
+    /** Moves a tab to another window. */
+    void move(TerminalSession session, int window) {
+        Entry e = entryOf(session);
+        if (e == null) return;
+        e.window = window;
+        notifyChanged();
     }
 
     /** The container of a session, or null. */

@@ -114,6 +114,26 @@ final class LxcImages {
         }
     }
 
+    /** The size of the download of an image (its compressed root filesystem), or -1. */
+    static long downloadSize(Image image) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(SERVER + image.path + ROOTFS)
+                    .openConnection();
+            c.setRequestMethod("HEAD");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(15000);
+            c.setInstanceFollowRedirects(true);
+            try {
+                return c.getResponseCode() == HttpURLConnection.HTTP_OK
+                        ? c.getContentLengthLong() : -1;
+            } finally {
+                c.disconnect();
+            }
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
     private static HttpURLConnection open(String url) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(15000);
