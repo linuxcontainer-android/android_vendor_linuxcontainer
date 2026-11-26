@@ -2,69 +2,87 @@
 
 package org.linuxtabp11.linuxcontainer.terminal;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
-import android.graphics.Color;
-import android.graphics.Insets;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.os.ParcelFileDescriptor;
 import android.os.ServiceManager;
-import android.text.InputType;
 import android.util.Log;
-import android.util.TypedValue;
-import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
-import android.view.WindowInsets;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.Spinner;
-import android.widget.Switch;
 import android.widget.TextView;
 
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
-import org.apache.commons.compress.archivers.tar.TarConstants;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.snackbar.Snackbar;
+
 import org.linuxtabp11.linuxcontainer.ContainerConfig;
 import org.linuxtabp11.linuxcontainer.ContainerState;
+import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
 import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
-import org.tukaani.xz.XZInputStream;
 
-import java.io.BufferedInputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The containers: open a terminal on one, start, stop, delete it, or create a
- * new one from an image of linuxcontainers.org (downloaded, checked,
- * decompressed here and given to linuxcontainerd as a tar stream), whose first
- * start sets up sudo and the user in a terminal tab.
+ * The containers: a card each, with its state and its actions (open a
+ * terminal on it, start or stop it, its settings, delete it), and a new one
+ * from an image of linuxcontainers.org. A container being created shows its
+ * progress in its card (and in a notification: the creation runs in
+ * SessionService, whatever happens to this screen).
  */
-public class ContainersActivity extends Activity {
+public class ContainersActivity extends AppCompatActivity implements SessionService.Listener {
     private static final String TAG = "LinuxTerminal";
     private static final String SERVICE = "linuxcontainer";
     private static final long DEFAULT_SIZE_GB = 8;
 
+    /** A row: a container, or one being created (CREATION set). */
+    private static final class Item {
+        String name;
+        int state = ContainerState.STOPPED;
+        SessionService.Creation creation;
+    }
+
     private ILinuxContainerService mContainers;
     private SessionService mSessions;
-    private LinearLayout mList;
+    private final List<Item> mItems = new ArrayList<>();
+    private final Adapter mAdapter = new Adapter();
+    private TextView mEmpty;
+    private View mRoot;
+
+    private final ILinuxContainerCallback mCallback = new ILinuxContainerCallback.Stub() {
+        @Override
+        public void onStateChanged(String name, int state) {
+            runOnUiThread(() -> refresh());
+        }
+
+        @Override
+        public void onSessionEnded(int sessionId, int status) {
+        }
+    };
 
     private final ServiceConnection mConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             mSessions = ((SessionService.LocalBinder) binder).getService();
+            mSessions.addListener(ContainersActivity.this);
+            refresh();
         }
 
         @Override
@@ -76,44 +94,31 @@ public class ContainersActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setTitle(R.string.containers);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF121212);
-        root.setPadding(dp(24), dp(16), dp(24), dp(16));
-        TextView title = text(getString(R.string.containers), 24);
-        root.addView(title);
-
-        ScrollView scroll = new ScrollView(this);
-        mList = new LinearLayout(this);
-        mList.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(mList);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-
-        Button create = new Button(this);
-        create.setText(R.string.new_container);
+        setContentView(R.layout.containers_activity);
+        mRoot = findViewById(android.R.id.content);
+        RecyclerView list = findViewById(R.id.list);
+        list.setLayoutManager(new LinearLayoutManager(this));
+        list.setAdapter(mAdapter);
+        mEmpty = findViewById(R.id.empty);
+        ExtendedFloatingActionButton create = findViewById(R.id.create);
         create.setOnClickListener(v -> showCreate());
-        root.addView(create);
-
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets i = insets.getInsets(WindowInsets.Type.systemBars()
-                    | WindowInsets.Type.displayCutout());
-            v.setPadding(i.left + dp(24), i.top + dp(16), i.right + dp(24), i.bottom + dp(16));
-            return WindowInsets.CONSUMED;
-        });
-        setContentView(root);
 
         IBinder binder = ServiceManager.checkService(SERVICE);
         if (binder == null) {
-            mList.addView(text(getString(R.string.containers_off), 16));
-            create.setEnabled(false);
+            mEmpty.setText(R.string.containers_off);
+            mEmpty.setVisibility(View.VISIBLE);
+            create.setVisibility(View.GONE);
             return;
         }
         mContainers = ILinuxContainerService.Stub.asInterface(binder);
-        bindService(new Intent(this, SessionService.class), mConnection,
-                Context.BIND_AUTO_CREATE);
+        try {
+            mContainers.registerCallback(mCallback);
+        } catch (Exception e) {
+            Log.w(TAG, "registerCallback", e);
+        }
+        /* Started, so that a creation goes on when this screen goes */
+        Intent service = new Intent(this, SessionService.class);
+        bindService(service, mConnection, Context.BIND_AUTO_CREATE);
     }
 
     @Override
@@ -124,69 +129,129 @@ public class ContainersActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (mContainers != null) unbindService(mConnection);
+        if (mContainers != null) {
+            try {
+                mContainers.unregisterCallback(mCallback);
+            } catch (Exception e) {
+                Log.w(TAG, "unregisterCallback", e);
+            }
+            if (mSessions != null) mSessions.removeListener(this);
+            unbindService(mConnection);
+        }
         super.onDestroy();
     }
 
+    /* The containers and their states (off the main thread), with the creations */
     private void refresh() {
         if (mContainers == null) return;
         background(() -> {
             String[] names = mContainers.listContainers();
-            int[] states = new int[names.length];
-            for (int i = 0; i < names.length; i++) states[i] = mContainers.getState(names[i]);
+            java.util.Arrays.sort(names);
+            List<Item> items = new ArrayList<>();
+            for (String name : names) {
+                Item item = new Item();
+                item.name = name;
+                item.state = mContainers.getState(name);
+                items.add(item);
+            }
             runOnUiThread(() -> {
-                mList.removeAllViews();
-                if (names.length == 0) mList.addView(text(getString(R.string.no_container), 16));
-                for (int i = 0; i < names.length; i++) mList.addView(row(names[i], states[i]));
+                if (mSessions != null) {
+                    for (SessionService.Creation c : mSessions.creations()) {
+                        Item item = null;
+                        for (Item i : items) if (i.name.equals(c.name)) item = i;
+                        if (item == null) {
+                            item = new Item();
+                            item.name = c.name;
+                            items.add(item);
+                        }
+                        item.creation = c;
+                    }
+                }
+                mItems.clear();
+                mItems.addAll(items);
+                mAdapter.notifyDataSetChanged();
+                mEmpty.setText(R.string.no_container);
+                mEmpty.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
             });
         });
     }
 
-    private View row(String name, int state) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(8), 0, dp(8));
-        LinearLayout label = new LinearLayout(this);
-        label.setOrientation(LinearLayout.VERTICAL);
-        label.addView(text(name, 18));
-        TextView st = text(stateName(state), 14);
-        st.setTextColor(0xFFB0BEC5);
-        label.addView(st);
-        row.addView(label, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        boolean running = state == ContainerState.RUNNING;
-        row.addView(button(R.string.open, v -> openTerminal(name, null, null)));
-        row.addView(button(running ? R.string.stop : R.string.start, v -> background(() -> {
-            if (running) mContainers.stop(name);
-            else mContainers.start(name);
-            refresh();
-        })));
-        row.addView(button(R.string.settings, v -> showSettings(name, running)));
-        row.addView(button(R.string.delete, v -> confirmDelete(name, running)));
-        return row;
+    /* SessionService.Listener */
+
+    @Override
+    public void onSessionsChanged() {
+    }
+
+    @Override
+    public void onTextChanged(com.termux.terminal.TerminalSession session) {
+    }
+
+    @Override
+    public void onSessionStartFailed(int window, String message) {
+    }
+
+    @Override
+    public void onCreationsChanged() {
+        refresh();
+    }
+
+    @Override
+    public void onCreationFailed(String name, String message) {
+        Snackbar.make(mRoot, getString(R.string.create_failed, name) + ": " + message,
+                Snackbar.LENGTH_LONG).show();
+    }
+
+    /* Actions */
+
+    /* A tab in the main window, and back to it */
+    private void openTerminal(String container) {
+        if (mSessions == null) return;
+        mSessions.openSession(SessionService.MAIN_WINDOW, container, null, null);
+        /* Opened from a terminal window, it is under this one; otherwise, open one */
+        if (isTaskRoot()) startActivity(new Intent(this, TerminalActivity.class));
+        finish();
+    }
+
+    private void startStop(Item item) {
+        boolean running = item.state == ContainerState.RUNNING;
+        background(() -> {
+            if (running) mContainers.stop(item.name);
+            else mContainers.start(item.name);
+        });
+    }
+
+    private void confirmDelete(Item item) {
+        new MaterialAlertDialogBuilder(this)
+                .setIcon(R.drawable.ic_delete)
+                .setTitle(getString(R.string.delete_title, item.name))
+                .setMessage(R.string.delete_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (d, w) -> background(() -> {
+                    if (item.state == ContainerState.RUNNING) mContainers.stop(item.name);
+                    mContainers.deleteContainer(item.name);
+                    refresh();
+                }))
+                .show();
     }
 
     /* Init and limits: the limits apply at once, the init at the next start */
-    private void showSettings(String name, boolean running) {
+    private void showSettings(Item item) {
+        boolean running = item.state == ContainerState.RUNNING;
         background(() -> {
-            ContainerConfig config = mContainers.getConfig(name);
+            ContainerConfig config = mContainers.getConfig(item.name);
             runOnUiThread(() -> {
-                LinearLayout form = new LinearLayout(this);
-                form.setOrientation(LinearLayout.VERTICAL);
-                form.setPadding(dp(24), dp(8), dp(24), 0);
-                Switch systemd = new Switch(this);
-                systemd.setText(R.string.use_systemd);
+                View form = LayoutInflater.from(this).inflate(R.layout.settings_dialog, null);
+                MaterialSwitch systemd = form.findViewById(R.id.systemd);
+                EditText memory = form.findViewById(R.id.memory);
+                EditText swap = form.findViewById(R.id.swap);
+                EditText pids = form.findViewById(R.id.pids);
                 systemd.setChecked(config.systemd);
-                form.addView(systemd);
-                TextView note = text(getString(R.string.use_systemd_summary), 13);
-                note.setTextColor(0xFFB0BEC5);
-                form.addView(note);
-                EditText memory = number(form, R.string.memory_limit, config.memoryMaxBytes >> 20);
-                EditText swap = number(form, R.string.swap_limit, config.swapMaxBytes >> 20);
-                EditText pids = number(form, R.string.pids_limit, config.pidsMax);
-                new AlertDialog.Builder(this)
-                        .setTitle(getString(R.string.settings_title, name))
+                memory.setText(String.valueOf(config.memoryMaxBytes >> 20));
+                swap.setText(String.valueOf(config.swapMaxBytes >> 20));
+                pids.setText(String.valueOf(config.pidsMax));
+                new MaterialAlertDialogBuilder(this)
+                        .setIcon(R.drawable.ic_settings)
+                        .setTitle(getString(R.string.settings_title, item.name))
                         .setView(form)
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -196,12 +261,11 @@ public class ContainersActivity extends Activity {
                             c.swapMaxBytes = parse(swap) << 20;
                             c.pidsMax = (int) parse(pids);
                             background(() -> {
-                                mContainers.setConfig(name, c);
+                                mContainers.setConfig(item.name, c);
                                 if (running && c.systemd != config.systemd) {
-                                    runOnUiThread(() -> new AlertDialog.Builder(this)
-                                            .setMessage(R.string.restart_for_init)
-                                            .setPositiveButton(android.R.string.ok, null)
-                                            .show());
+                                    runOnUiThread(() -> Snackbar.make(mRoot,
+                                            R.string.restart_for_init,
+                                            Snackbar.LENGTH_LONG).show());
                                 }
                             });
                         })
@@ -210,64 +274,16 @@ public class ContainersActivity extends Activity {
         });
     }
 
-    private EditText number(LinearLayout form, int label, long value) {
-        TextView t = text(getString(label), 14);
-        t.setPadding(0, dp(12), 0, 0);
-        form.addView(t);
-        EditText e = new EditText(this);
-        e.setInputType(InputType.TYPE_CLASS_NUMBER);
-        e.setText(String.valueOf(value));
-        form.addView(e);
-        return e;
-    }
-
-    private static long parse(EditText e) {
-        try {
-            return Long.parseLong(e.getText().toString().trim());
-        } catch (NumberFormatException ex) {
-            return 0;
-        }
-    }
-
-    private void confirmDelete(String name, boolean running) {
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.delete_title, name))
-                .setMessage(R.string.delete_message)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.delete, (d, w) -> background(() -> {
-                    if (running) mContainers.stop(name);
-                    mContainers.deleteContainer(name);
-                    refresh();
-                }))
-                .show();
-    }
-
-    /* A tab in the main window, and back to it */
-    private void openTerminal(String container, String user, String command) {
-        if (mSessions == null) return;
-        mSessions.openSession(SessionService.MAIN_WINDOW, container, user, command);
-        /* Opened from a terminal window, it is under this one; otherwise, open one */
-        if (isTaskRoot()) startActivity(new Intent(this, TerminalActivity.class));
-        finish();
-    }
-
     private void showCreate() {
-        LinearLayout form = new LinearLayout(this);
-        form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(24), dp(8), dp(24), 0);
-        Spinner images = new Spinner(this);
-        EditText name = new EditText(this);
-        name.setHint(R.string.container_name);
-        name.setSingleLine(true);
-        EditText size = new EditText(this);
-        size.setHint(R.string.container_size);
-        size.setInputType(InputType.TYPE_CLASS_NUMBER);
+        View form = LayoutInflater.from(this).inflate(R.layout.create_dialog, null);
+        AutoCompleteTextView images = form.findViewById(R.id.image);
+        EditText name = form.findViewById(R.id.name);
+        EditText size = form.findViewById(R.id.size);
         size.setText(String.valueOf(DEFAULT_SIZE_GB));
-        form.addView(images);
-        form.addView(name);
-        form.addView(size);
+        LxcImages.Image[] chosen = new LxcImages.Image[1];
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setIcon(R.drawable.ic_add)
                 .setTitle(R.string.new_container)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -280,178 +296,55 @@ public class ContainersActivity extends Activity {
         background(() -> {
             List<LxcImages.Image> list = LxcImages.list();
             runOnUiThread(() -> {
-                ArrayAdapter<LxcImages.Image> adapter = new ArrayAdapter<>(this,
-                        android.R.layout.simple_spinner_dropdown_item, list);
-                images.setAdapter(adapter);
-                for (int i = 0; i < list.size(); i++) {
-                    if (list.get(i).distribution.equals("debian")
-                            && list.get(i).release.equals("trixie")) images.setSelection(i);
-                }
-                images.setOnItemSelectedListener(new android.widget.AdapterView
-                        .OnItemSelectedListener() {
-                    @Override
-                    public void onItemSelected(android.widget.AdapterView<?> p, View v,
-                            int pos, long id) {
-                        name.setText(list.get(pos).defaultName());
-                    }
-
-                    @Override
-                    public void onNothingSelected(android.widget.AdapterView<?> p) {
-                    }
+                images.setAdapter(new ArrayAdapter<>(this,
+                        android.R.layout.simple_list_item_1, list));
+                images.setOnItemClickListener((p, v, pos, id) -> {
+                    chosen[0] = list.get(pos);
+                    name.setText(freeName(chosen[0].defaultName()));
                 });
+                for (LxcImages.Image i : list) {
+                    if (i.distribution.equals("debian") && i.release.equals("trixie")) {
+                        chosen[0] = i;
+                        images.setText(i.toString(), false);
+                        name.setText(freeName(i.defaultName()));
+                    }
+                }
                 ok.setEnabled(true);
             });
         });
 
         ok.setOnClickListener(v -> {
-            LxcImages.Image image = (LxcImages.Image) images.getSelectedItem();
             String n = name.getText().toString().trim();
-            long gb;
-            try {
-                gb = Long.parseLong(size.getText().toString().trim());
-            } catch (NumberFormatException e) {
-                gb = 0;
-            }
-            if (image == null || n.isEmpty() || gb < 1) return;
+            long gb = parse(size);
+            if (chosen[0] == null || n.isEmpty() || gb < 1 || mSessions == null) return;
             dialog.dismiss();
-            create(image, n, gb << 30);
+            /* Off this screen: in the service, its progress here and in a notification */
+            startForegroundService(new Intent(this, SessionService.class));
+            mSessions.createContainer(chosen[0], n, gb << 30);
         });
     }
 
-    private void create(LxcImages.Image image, String name, long sizeBytes) {
-        TextView status = text(getString(R.string.downloading, 0), 16);
-        status.setPadding(dp(24), dp(16), dp(24), dp(16));
-        AlertDialog progress = new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.creating, name))
-                .setView(status)
-                .setCancelable(false)
-                .show();
-        File archive = new File(getCacheDir(), "rootfs.tar.xz");
-        new Thread(() -> {
-            try {
-                LxcImages.downloadRootfs(image, archive, (done, total) -> {
-                    if (total > 0) {
-                        int pct = (int) (done * 100 / total);
-                        runOnUiThread(() -> status.setText(getString(R.string.downloading, pct)));
-                    }
-                });
-                runOnUiThread(() -> status.setText(R.string.unpacking));
-                unpackInto(archive, name, sizeBytes, status);
-                archive.delete();
-                runOnUiThread(() -> {
-                    progress.dismiss();
-                    /* First start: sudo and the user, then the user's shell */
-                    openTerminal(name, "root", setupCommand());
-                });
-            } catch (Exception e) {
-                Log.e(TAG, "create " + name, e);
-                archive.delete();
-                runOnUiThread(() -> {
-                    progress.dismiss();
-                    new AlertDialog.Builder(this)
-                            .setTitle(getString(R.string.create_failed, name))
-                            .setMessage(e.getMessage())
-                            .setPositiveButton(android.R.string.ok, null)
-                            .show();
-                    refresh();
-                });
-            }
-        }, "LinuxTerminalCreate").start();
+    /* NAME, or NAME-2, NAME-3...: one no container has */
+    private String freeName(String name) {
+        for (int n = 1; ; n++) {
+            String candidate = n == 1 ? name : name + "-" + n;
+            boolean taken = false;
+            for (Item i : mItems) taken |= i.name.equals(candidate);
+            if (!taken) return candidate;
+        }
     }
 
-    /*
-     * xz decompressed here, the tar stream through a pipe to linuxcontainerd.
-     * Rewritten on the way in the GNU format: the tar of Android (toybox) knows
-     * the long names of pax headers but not their long link targets
-     * ("linkpath", Fedora has hard links past 100 characters), which GNU
-     * long-link records carry. Extended attributes are dropped: toybox
-     * ignores them, and file capabilities cannot be set on Android anyway.
-     */
-    private void unpackInto(File archive, String name, long sizeBytes, TextView status)
-            throws Exception {
-        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
-        IOException[] failure = new IOException[1];
-        Thread writer = new Thread(() -> {
-            try (TarArchiveInputStream in = new TarArchiveInputStream(new XZInputStream(
-                         new BufferedInputStream(new FileInputStream(archive), 1 << 16)));
-                 TarArchiveOutputStream out = new TarArchiveOutputStream(
-                         new java.io.BufferedOutputStream(
-                                 new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]),
-                                 1 << 16))) {
-                out.setLongFileMode(TarArchiveOutputStream.LONGFILE_GNU);
-                out.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_STAR);
-                byte[] buf = new byte[1 << 16];
-                long done = 0;
-                long shown = 0;
-                TarArchiveEntry in_entry;
-                while ((in_entry = in.getNextTarEntry()) != null) {
-                    TarArchiveEntry e = copyEntry(in_entry);
-                    out.putArchiveEntry(e);
-                    if (e.isFile() && !e.isLink()) {
-                        int n;
-                        while ((n = in.read(buf)) > 0) {
-                            out.write(buf, 0, n);
-                            done += n;
-                        }
-                    }
-                    out.closeArchiveEntry();
-                    if (done - shown > (16 << 20)) {
-                        shown = done;
-                        long mb = done >> 20;
-                        runOnUiThread(() -> status.setText(getString(R.string.unpacking_mb, mb)));
-                    }
-                }
-                out.finish();
-            } catch (IOException e) {
-                failure[0] = e;
-            }
-        }, "LinuxTerminalUnpack");
-        writer.start();
+    private static long parse(EditText e) {
         try {
-            mContainers.createContainer(name, pipe[0], sizeBytes);
-        } finally {
-            /* A failure on the other side ends the writer (EPIPE) */
-            pipe[0].close();
-            writer.join();
-        }
-        if (failure[0] != null) throw failure[0];
-    }
-
-    /* The same entry, without its pax headers: name, link, mode, owner, times, size */
-    private static TarArchiveEntry copyEntry(TarArchiveEntry in) {
-        byte type = in.isLink() ? TarConstants.LF_LINK
-                : in.isSymbolicLink() ? TarConstants.LF_SYMLINK
-                : in.isDirectory() ? TarConstants.LF_DIR
-                : in.isCharacterDevice() ? TarConstants.LF_CHR
-                : in.isBlockDevice() ? TarConstants.LF_BLK
-                : in.isFIFO() ? TarConstants.LF_FIFO
-                : TarConstants.LF_NORMAL;
-        TarArchiveEntry e = new TarArchiveEntry(in.getName(), type);
-        if (in.isLink() || in.isSymbolicLink()) e.setLinkName(in.getLinkName());
-        e.setMode(in.getMode());
-        e.setUserId(in.getLongUserId());
-        e.setGroupId(in.getLongGroupId());
-        e.setModTime(in.getModTime());
-        if (in.isCharacterDevice() || in.isBlockDevice()) {
-            e.setDevMajor(in.getDevMajor());
-            e.setDevMinor(in.getDevMinor());
-        }
-        if (in.isFile() && !in.isLink()) e.setSize(in.getSize());
-        return e;
-    }
-
-    private String setupCommand() {
-        try (InputStream in = getResources().openRawResource(R.raw.setup)) {
-            String script = new String(in.readAllBytes());
-            return "USER_NAME=" + SessionService.USER + "\n" + script
-                    + "\nexec su -l \"$USER_NAME\"\n";
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+            return Long.parseLong(e.getText().toString().trim());
+        } catch (NumberFormatException ex) {
+            return 0;
         }
     }
 
-    private String stateName(int state) {
-        switch (state) {
+    private String stateName(Item item) {
+        if (item.creation != null) return item.creation.status;
+        switch (item.state) {
             case ContainerState.RUNNING:
                 return getString(R.string.state_running);
             case ContainerState.STARTING:
@@ -475,31 +368,76 @@ public class ContainersActivity extends Activity {
                 task.run();
             } catch (Exception e) {
                 Log.e(TAG, "containers", e);
-                runOnUiThread(() -> new AlertDialog.Builder(this)
-                        .setMessage(e.getMessage())
-                        .setPositiveButton(android.R.string.ok, null)
-                        .show());
+                runOnUiThread(() -> Snackbar.make(mRoot,
+                        e.getMessage() != null ? e.getMessage() : e.toString(),
+                        Snackbar.LENGTH_LONG).show());
             }
         }, "LinuxTerminalContainers").start();
     }
 
-    private Button button(int label, View.OnClickListener onClick) {
-        Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
-        b.setText(label);
-        b.setOnClickListener(onClick);
-        return b;
+    /* The cards */
+
+    private static final class Holder extends RecyclerView.ViewHolder {
+        final TextView name;
+        final TextView state;
+        final LinearProgressIndicator progress;
+        final View actions;
+        final MaterialButton open;
+        final MaterialButton startStop;
+        final MaterialButton settings;
+        final MaterialButton delete;
+
+        Holder(View v) {
+            super(v);
+            name = v.findViewById(R.id.name);
+            state = v.findViewById(R.id.state);
+            progress = v.findViewById(R.id.progress);
+            actions = v.findViewById(R.id.actions);
+            open = v.findViewById(R.id.open);
+            startStop = v.findViewById(R.id.start_stop);
+            settings = v.findViewById(R.id.settings);
+            delete = v.findViewById(R.id.delete);
+        }
     }
 
-    private TextView text(String s, int sp) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        return t;
-    }
+    private final class Adapter extends RecyclerView.Adapter<Holder> {
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            return new Holder(LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.container_item, parent, false));
+        }
 
-    private int dp(int value) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+        @Override
+        public void onBindViewHolder(@NonNull Holder h, int position) {
+            Item item = mItems.get(position);
+            h.name.setText(item.name);
+            h.state.setText(stateName(item));
+            boolean creating = item.creation != null;
+            h.progress.setVisibility(creating ? View.VISIBLE : View.GONE);
+            if (creating) {
+                h.progress.setIndeterminate(item.creation.percent < 0);
+                if (item.creation.percent >= 0) h.progress.setProgress(item.creation.percent);
+            }
+            h.actions.setVisibility(creating ? View.GONE : View.VISIBLE);
+            boolean running = item.state == ContainerState.RUNNING;
+            boolean busy = item.state == ContainerState.STARTING
+                    || item.state == ContainerState.STOPPING;
+            h.startStop.setIconResource(running ? R.drawable.ic_stop : R.drawable.ic_play);
+            String label = getString(running ? R.string.stop : R.string.start);
+            h.startStop.setContentDescription(label);
+            h.startStop.setTooltipText(label);
+            h.startStop.setEnabled(!busy);
+            h.open.setOnClickListener(v -> openTerminal(item.name));
+            h.startStop.setOnClickListener(v -> startStop(item));
+            h.settings.setOnClickListener(v -> showSettings(item));
+            h.delete.setOnClickListener(v -> confirmDelete(item));
+            h.itemView.setOnClickListener(creating ? null : v -> openTerminal(item.name));
+        }
+
+        @Override
+        public int getItemCount() {
+            return mItems.size();
+        }
     }
 }

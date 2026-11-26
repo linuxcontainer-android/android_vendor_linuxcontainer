@@ -21,7 +21,7 @@
     <string name="containers">Container Linux</string>
     <string name="new_container">Nuovo container</string>
     <string name="container_name">Nome</string>
-    <string name="container_size">Dimensione (GB)</string>
+    <string name="container_size">Dimensione</string>
     <string name="create">Crea</string>
     <string name="creating">Creazione di <xliff:g id="name">%1$s</xliff:g></string>
     <string name="downloading">Download… <xliff:g id="percent">%1$d</xliff:g>%%</string>
@@ -43,9 +43,15 @@
     <string name="settings_title"><xliff:g id="name">%1$s</xliff:g>: impostazioni</string>
     <string name="use_systemd">Avvia con systemd</string>
     <string name="use_systemd_summary">I servizi (ssh, cron, timer) partono con il container, che impiega qualche secondo e un po\' di memoria in più. Altrimenti gira un init minimo, e solo le sessioni del terminale.</string>
-    <string name="memory_limit">Limite di memoria (MB)</string>
-    <string name="swap_limit">Limite di swap (MB)</string>
+    <string name="memory_limit">Limite di memoria</string>
+    <string name="swap_limit">Limite di swap</string>
     <string name="pids_limit">Processi al massimo</string>
     <string name="restart_for_init">Il nuovo init vale dal prossimo avvio del container.</string>
     <string name="files_summary">Container Linux</string>
+    <string name="distribution">Distribuzione</string>
+    <string name="downloading_short">Download…</string>
+    <string name="channel_created">Nuovi container</string>
+    <string name="created_title"><xliff:g id="name">%1$s</xliff:g> è pronto</string>
+    <string name="created_text">Tocca per prepararlo in un terminale</string>
+    <string name="state_creating">Creazione</string>
 </resources>

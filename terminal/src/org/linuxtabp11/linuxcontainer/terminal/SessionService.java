@@ -25,9 +25,12 @@ import com.termux.terminal.TerminalSessionClient;
 import org.linuxtabp11.linuxcontainer.ContainerState;
 import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -44,7 +47,9 @@ public class SessionService extends Service implements TerminalSessionClient {
     static final String USER = "user";
     private static final int TRANSCRIPT_ROWS = 2000;
     private static final String CHANNEL = "sessions";
+    private static final String CHANNEL_CREATED = "created";
     private static final int NOTIFICATION_ID = 1;
+    private static final int NOTIFICATION_CREATED = 2;
     static final String ACTION_EXIT = "org.linuxtabp11.linuxcontainer.terminal.EXIT";
     static final int MAIN_WINDOW = 0;
 
@@ -55,6 +60,24 @@ public class SessionService extends Service implements TerminalSessionClient {
         void onTextChanged(TerminalSession session);
 
         void onSessionStartFailed(int window, String message);
+
+        /** Containers being created, or done. */
+        default void onCreationsChanged() {
+        }
+
+        default void onCreationFailed(String name, String message) {
+        }
+    }
+
+    /** A container being created: what it is doing, how far (0-100, -1 unknown). */
+    static final class Creation {
+        final String name;
+        String status;
+        int percent = -1;
+
+        Creation(String name) {
+            this.name = name;
+        }
     }
 
     /** A session and the window whose tab it is. */
@@ -83,6 +106,8 @@ public class SessionService extends Service implements TerminalSessionClient {
     private int mNextWindow = MAIN_WINDOW + 1;
     /* Sessions being opened, by window (main thread) */
     private final Map<Integer, Integer> mOpening = new HashMap<>();
+    /* Containers being created, in order (main thread) */
+    private final Map<String, Creation> mCreations = new LinkedHashMap<>();
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -124,6 +149,113 @@ public class SessionService extends Service implements TerminalSessionClient {
         if (window == MAIN_WINDOW) return;
         for (Entry e : mEntries) if (e.window == window) e.window = MAIN_WINDOW;
         notifyChanged();
+    }
+
+    /** The containers being created. */
+    List<Creation> creations() {
+        return new ArrayList<>(mCreations.values());
+    }
+
+    /**
+     * Creates a container from an image, in the background: its progress in
+     * the notification and to the listeners; once done, a tab of the main
+     * window sets it up (sudo, the user) and a notification says it is ready.
+     */
+    void createContainer(LxcImages.Image image, String name, long sizeBytes) {
+        if (mCreations.containsKey(name)) return;
+        Creation creation = new Creation(name);
+        creation.status = getString(R.string.downloading_short);
+        mCreations.put(name, creation);
+        creationsChanged();
+        new Thread(() -> {
+            try {
+                IBinder binder = ServiceManager.checkService(SERVICE);
+                if (binder == null) throw new IOException(getString(R.string.containers_off));
+                ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
+                ContainerCreator.create(service, getCacheDir(), image, name, sizeBytes,
+                        new ContainerCreator.Progress() {
+                            @Override
+                            public void onDownloading(int percent) {
+                                progress(creation, getString(R.string.downloading, Math.max(percent, 0)), percent);
+                            }
+
+                            @Override
+                            public void onUnpacking(long mb) {
+                                progress(creation, mb == 0 ? getString(R.string.unpacking)
+                                        : getString(R.string.unpacking_mb, mb), -1);
+                            }
+                        });
+                mMain.post(() -> {
+                    mCreations.remove(name);
+                    creationsChanged();
+                    notifyCreated(name, null);
+                    /* First start: sudo and the user, then the user's shell */
+                    openSession(MAIN_WINDOW, name, "root", setupCommand());
+                });
+            } catch (Exception e) {
+                Log.e(TAG, "create " + name, e);
+                String message = e.getMessage() != null ? e.getMessage() : e.toString();
+                mMain.post(() -> {
+                    mCreations.remove(name);
+                    creationsChanged();
+                    notifyCreated(name, message);
+                    for (Listener l : mListeners) l.onCreationFailed(name, message);
+                });
+            }
+        }, "LinuxTerminalCreate").start();
+    }
+
+    private void progress(Creation creation, String status, int percent) {
+        mMain.post(() -> {
+            /* The notification is updated when something shows: not for every block */
+            if (status.equals(creation.status) && percent == creation.percent) return;
+            creation.status = status;
+            creation.percent = percent;
+            creationsChanged();
+        });
+    }
+
+    private void creationsChanged() {
+        updateForeground();
+        for (Listener l : mListeners) l.onCreationsChanged();
+    }
+
+    /* Done (MESSAGE null) or failed: a notification that stays */
+    private void notifyCreated(String name, String message) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL_CREATED,
+                getString(R.string.channel_created), NotificationManager.IMPORTANCE_DEFAULT));
+        Notification.Builder b = new Notification.Builder(this, CHANNEL_CREATED)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setAutoCancel(true);
+        if (message == null) {
+            b.setContentTitle(getString(R.string.created_title, name))
+                    .setContentText(getString(R.string.created_text))
+                    .setContentIntent(PendingIntent.getActivity(this, 1, mainWindowIntent(),
+                            PendingIntent.FLAG_IMMUTABLE));
+        } else {
+            b.setContentTitle(getString(R.string.create_failed, name))
+                    .setContentText(message)
+                    .setStyle(new Notification.BigTextStyle().bigText(message));
+        }
+        nm.notify(name, NOTIFICATION_CREATED, b.build());
+    }
+
+    private Intent mainWindowIntent() {
+        /* As the launcher does: brings the main window back, or opens it */
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClass(this, TerminalActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+    }
+
+    private String setupCommand() {
+        try (InputStream in = getResources().openRawResource(R.raw.setup)) {
+            String script = new String(in.readAllBytes());
+            return "USER_NAME=" + USER + "\n" + script + "\nexec su -l \"$USER_NAME\"\n";
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Whether sessions are being opened for a window. */
@@ -223,9 +355,13 @@ public class SessionService extends Service implements TerminalSessionClient {
         for (Listener l : mListeners) l.onSessionsChanged();
     }
 
-    /* In the foreground while there are sessions, with a notification to get back or exit */
+    /*
+     * In the foreground while there are sessions or creations, with a
+     * notification: the progress of a creation, or the sessions, to get back
+     * to them or end them
+     */
     private void updateForeground() {
-        if (mEntries.isEmpty()) {
+        if (mEntries.isEmpty() && mCreations.isEmpty()) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return;
@@ -233,25 +369,28 @@ public class SessionService extends Service implements TerminalSessionClient {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL,
                 getString(R.string.channel_sessions), NotificationManager.IMPORTANCE_LOW));
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                /* As the launcher does: brings the main window back, or opens it */
-                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                        .setClass(this, TerminalActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+        PendingIntent open = PendingIntent.getActivity(this, 0, mainWindowIntent(),
                 PendingIntent.FLAG_IMMUTABLE);
         PendingIntent exit = PendingIntent.getService(this, 0,
                 new Intent(ACTION_EXIT, null, this, SessionService.class),
                 PendingIntent.FLAG_IMMUTABLE);
         int n = mEntries.size();
-        Notification notification = new Notification.Builder(this, CHANNEL)
+        Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(getResources().getQuantityString(R.plurals.sessions_running, n, n))
                 .setContentIntent(open)
-                .setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, getString(R.string.exit), exit)
-                        .build())
-                .build();
+                .setOnlyAlertOnce(true)
+                .setOngoing(true);
+        if (!mCreations.isEmpty()) {
+            Creation c = mCreations.values().iterator().next();
+            b.setContentTitle(getString(R.string.creating, c.name))
+                    .setContentText(c.status)
+                    .setProgress(100, Math.max(c.percent, 0), c.percent < 0);
+        } else {
+            b.setContentTitle(getResources().getQuantityString(R.plurals.sessions_running, n, n))
+                    .addAction(new Notification.Action.Builder(null, getString(R.string.exit),
+                            exit).build());
+        }
+        Notification notification = b.build();
         startForegroundService(new Intent(this, SessionService.class));
         startForeground(NOTIFICATION_ID, notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);

@@ -47,6 +47,10 @@ android_app {
         "org.linuxtabp11.linuxcontainer-java",
         "xz-java",
         "apache-commons-compress",
+        "androidx.appcompat_appcompat",
+        "androidx.coordinatorlayout_coordinatorlayout",
+        "androidx.recyclerview_recyclerview",
+        "com.google.android.material_material",
     ],
     jni_libs: ["liblinuxterminal_jni"],
     // In the APK: an update installed with adb finds it too

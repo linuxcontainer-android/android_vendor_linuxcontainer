@@ -21,7 +21,7 @@
     <string name="containers">Linux containers</string>
     <string name="new_container">New container</string>
     <string name="container_name">Name</string>
-    <string name="container_size">Size (GB)</string>
+    <string name="container_size">Size</string>
     <string name="create">Create</string>
     <string name="creating">Creating <xliff:g id="name">%1$s</xliff:g></string>
     <string name="downloading">Downloading… <xliff:g id="percent">%1$d</xliff:g>%%</string>
@@ -43,9 +43,15 @@
     <string name="settings_title"><xliff:g id="name">%1$s</xliff:g>: settings</string>
     <string name="use_systemd">Start with systemd</string>
     <string name="use_systemd_summary">Services (ssh, cron, timers) start with the container, which takes a few more seconds and some memory. Otherwise a minimal init runs, and only the terminal sessions.</string>
-    <string name="memory_limit">Memory limit (MB)</string>
-    <string name="swap_limit">Swap limit (MB)</string>
+    <string name="memory_limit">Memory limit</string>
+    <string name="swap_limit">Swap limit</string>
     <string name="pids_limit">Most processes</string>
     <string name="restart_for_init">The new init applies when the container starts again.</string>
     <string name="files_summary">Linux container</string>
+    <string name="distribution">Distribution</string>
+    <string name="downloading_short">Downloading…</string>
+    <string name="channel_created">New containers</string>
+    <string name="created_title"><xliff:g id="name">%1$s</xliff:g> is ready</string>
+    <string name="created_text">Tap to set it up in a terminal</string>
+    <string name="state_creating">Creating</string>
 </resources>
