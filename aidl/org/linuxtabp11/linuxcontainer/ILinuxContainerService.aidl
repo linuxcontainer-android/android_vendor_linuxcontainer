@@ -15,6 +15,8 @@ interface ILinuxContainerService {
     const int ERROR_INVALID_STATE = 2;
     const int ERROR_START_FAILED = 3;
     const int ERROR_TERMINAL_FAILED = 4;
+    const int ERROR_EXISTS = 5;
+    const int ERROR_CREATE_FAILED = 6;
 
     /** Names of the installed containers. */
     @utf8InCpp String[] listContainers();
@@ -29,9 +31,22 @@ interface ILinuxContainerService {
 
     /**
      * Opens a login session for user in the running container, on a new
-     * pseudo-terminal of cols x rows characters.
+     * pseudo-terminal of cols x rows characters; with a command, the session
+     * runs it (with sh -c for root, su -c for another user) instead.
      */
-    TerminalSession openTerminal(@utf8InCpp String name, @utf8InCpp String user, int cols, int rows);
+    TerminalSession openTerminal(@utf8InCpp String name, @utf8InCpp String user,
+            @nullable @utf8InCpp String command, int cols, int rows);
+
+    /**
+     * Creates a container from its root filesystem, a tar archive read from
+     * rootfs (uncompressed: the caller decompresses it), in an image of
+     * sizeBytes (sparse: it takes only what the files use). The container is
+     * stopped, with no users but those of the archive.
+     */
+    void createContainer(@utf8InCpp String name, in ParcelFileDescriptor rootfs, long sizeBytes);
+
+    /** Deletes a stopped container, with all its files. */
+    void deleteContainer(@utf8InCpp String name);
 
     void registerCallback(ILinuxContainerCallback callback);
     void unregisterCallback(ILinuxContainerCallback callback);

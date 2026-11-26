@@ -1,8 +1,11 @@
 #pragma once
 
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,7 +32,12 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status getState(const std::string& name, ContainerState* state) override;
     Status start(const std::string& name) override;
     Status stop(const std::string& name) override;
-    Status openTerminal(const std::string& name, const std::string& user, int32_t cols,
+    Status createContainer(const std::string& name,
+                           const ::android::os::ParcelFileDescriptor& rootfs,
+                           int64_t sizeBytes) override;
+    Status deleteContainer(const std::string& name) override;
+    Status openTerminal(const std::string& name, const std::string& user,
+                        const std::optional<std::string>& command, int32_t cols,
                         int32_t rows, TerminalSession* session) override;
     Status registerCallback(const sp<ILinuxContainerCallback>& callback) override;
     Status unregisterCallback(const sp<ILinuxContainerCallback>& callback) override;
@@ -47,12 +55,18 @@ class LinuxContainerService : public BnLinuxContainerService {
     void SetState(const std::string& name, ContainerState state);  // mu_ held
     void Notify(const std::function<void(const sp<ILinuxContainerCallback>&)>& fn);
     void Reaper();
+    /* Runs a helper (mke2fs, --extract) and waits for it: the reaper reaps it */
+    int RunAndWait(char* const argv[], int stdin_fd);
 
     const std::string dir_;
     const std::string self_exe_;
     std::mutex mu_;
     std::map<std::string, Container> containers_;
     std::map<pid_t, int> sessions_;  // attach process -> session id
+    std::set<std::string> creating_;  // containers being created
+    std::set<pid_t> helpers_;        // helpers being waited for
+    std::map<pid_t, int> helper_status_;
+    std::condition_variable helper_cv_;
     int next_session_ = 1;
     std::vector<sp<ILinuxContainerCallback>> callbacks_;
 };

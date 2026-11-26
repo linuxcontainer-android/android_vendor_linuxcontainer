@@ -94,3 +94,20 @@ binder_call(linuxcontainerd, priv_app)
 allow priv_app linuxcontainerd:fd use;
 allow priv_app devpts:chr_file { read write getattr ioctl };
 allowxperm priv_app devpts:chr_file ioctl { unpriv_tty_ioctls TIOCSWINSZ };
+
+# New containers: the image is created aside, formatted (mke2fs), filled by
+# extracting the root filesystem (toybox tar, from a pipe of the app) with
+# the owners and modes of the archive, and renamed; containers are deleted
+allow linuxcontainerd linuxcontainer_data_file:dir rw_dir_perms;
+allow linuxcontainerd linuxcontainer_data_file:file { create_file_perms rename unlink };
+allow linuxcontainerd { e2fs_exec toolbox_exec }:file rx_file_perms;
+# mke2fs checks whether the target is mounted, through the mounted devices
+dontaudit linuxcontainerd dev_type:blk_file getattr;
+allow linuxcontainerd linuxcontainer_mnt_file:dir rmdir;
+allow linuxcontainerd linuxcontainer_file:{ fifo_file sock_file } create_file_perms;
+allow linuxcontainerd linuxcontainer_file:dir { create_dir_perms rename reparent };
+allow linuxcontainerd linuxcontainer_file:{ file lnk_file } { rename link };
+# No mknod (only init and vold may): /dev is the daemon's, not the archive's
+allow linuxcontainerd self:capability fsetid;
+allow linuxcontainerd priv_app:fd use;
+allow linuxcontainerd priv_app:fifo_file r_file_perms;

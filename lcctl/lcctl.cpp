@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <android-base/unique_fd.h>
 #include <binder/IServiceManager.h>
 #include <binder/ProcessState.h>
 #include <org/linuxtabp11/linuxcontainer/ILinuxContainerService.h>
@@ -51,7 +52,7 @@ int Shell(const sp<ILinuxContainerService>& svc, const std::string& name,
     if (tty) ioctl(STDIN_FILENO, TIOCGWINSZ, &ws);
 
     TerminalSession session;
-    if (int r = Check(svc->openTerminal(name, user, ws.ws_col, ws.ws_row, &session))) return r;
+    if (int r = Check(svc->openTerminal(name, user, std::nullopt, ws.ws_col, ws.ws_row, &session))) return r;
     int pty = session.pty.get();
 
     struct termios saved;
@@ -97,7 +98,9 @@ void Usage() {
     fprintf(stderr,
             "usage: lcctl list\n"
             "       lcctl state|start|stop NAME\n"
-            "       lcctl shell NAME [USER]\n");
+            "       lcctl shell NAME [USER]\n"
+            "       lcctl create NAME SIZE_MB < ROOTFS.tar\n"
+            "       lcctl delete NAME\n");
 }
 
 }  // namespace
@@ -140,6 +143,12 @@ int main(int argc, char** argv) {
     if (cmd == "start") return Check(svc->start(name));
     if (cmd == "stop") return Check(svc->stop(name));
     if (cmd == "shell") return Shell(svc, name, argc > 3 ? argv[3] : "root");
+    if (cmd == "delete") return Check(svc->deleteContainer(name));
+    if (cmd == "create" && argc == 4) {
+        /* The root filesystem from stdin: a file, or a pipe (xz -dc ... |) */
+        android::os::ParcelFileDescriptor rootfs(android::base::unique_fd(dup(STDIN_FILENO)));
+        return Check(svc->createContainer(name, rootfs, atoll(argv[3]) << 20));
+    }
     Usage();
     return 2;
 }

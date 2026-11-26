@@ -64,7 +64,12 @@ bool MountOrLog(const char* src, const std::string& dst, const char* type,
 }
 
 void WriteFile(const std::string& path, const std::string& content) {
-    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    /*
+     * Replaced, not written through: in images made for systemd, resolv.conf
+     * is a link into /run, which is empty here
+     */
+    unlink(path.c_str());
+    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) {
         Log("open %s: %s", path.c_str(), strerror(errno));
         return;
@@ -144,11 +149,8 @@ std::string AttachLoop(const std::string& image, int* loop_fd) {
     return dev;
 }
 
-bool SetupRootfs(const std::string& image, const std::string& root,
-                 const std::string& hostname) {
-    /* Nothing of what follows may leak back into the namespace of Android */
-    if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return false;
-
+/* Mounts the image of a container on ROOT (in a private mount namespace) */
+bool MountImage(const std::string& image, const std::string& root) {
     /*
      * The root filesystem is an ext4 image: Android lets no system domain
      * execute files from /data, while the files of a filesystem mounted with
@@ -175,6 +177,14 @@ bool SetupRootfs(const std::string& image, const std::string& root,
         Log("linuxcontainer_file not in the SELinux policy: image mounted with its own labels");
     }
     close(loop_fd);
+    return true;
+}
+
+bool SetupRootfs(const std::string& image, const std::string& root,
+                 const std::string& hostname) {
+    /* Nothing of what follows may leak back into the namespace of Android */
+    if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return false;
+    if (!MountImage(image, root)) return false;
 
     const unsigned long kNoExec = MS_NOSUID | MS_NODEV | MS_NOEXEC;
     MountOrLog("proc", root + "/proc", "proc", kNoExec);
@@ -323,14 +333,46 @@ int RunContainerInit(int argc, char** argv) {
     InitLoop();
 }
 
+int RunExtract(int argc, char** argv) {
+    if (argc != 4) {
+        Log("usage: --extract IMAGE MOUNTPOINT < ROOTFS.tar");
+        return 2;
+    }
+    const std::string image = argv[2];
+    const std::string root = argv[3];
+    if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return 1;
+    if (!MountImage(image, root)) return 1;
+
+    pid_t child = fork();
+    if (child < 0) return 1;
+    if (child == 0) {
+        /* The modes and owners of the archive as they are (not those of Android's users) */
+        umask(0);
+        execl("/system/bin/toybox", "tar", "-x", "--numeric-owner", "-f", "-", "-C",
+              root.c_str(), nullptr);
+        _exit(127);
+    }
+    int status;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+    sync();
+    if (umount2(root.c_str(), 0) < 0) Log("umount %s: %s", root.c_str(), strerror(errno));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        Log("tar: status %d", status);
+        return 1;
+    }
+    return 0;
+}
+
 int RunAttach(int argc, char** argv) {
-    if (argc != 5) {
-        Log("usage: --attach INIT_PID PTS USER");
+    if (argc != 5 && argc != 6) {
+        Log("usage: --attach INIT_PID PTS USER [COMMAND]");
         return 2;
     }
     const std::string pid = argv[2];
     const std::string pts = std::string("/dev/pts/") + argv[3];
     const std::string user = argv[4];
+    const char* command = argc == 6 ? argv[5] : nullptr;
 
     /* Open all the namespaces first: /proc changes once in the mount namespace */
     static const char* const kNs[] = {"cgroup", "ipc", "uts", "pid", "mnt"};
@@ -403,7 +445,10 @@ int RunAttach(int argc, char** argv) {
         setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
         if (user == "root") {
             setenv("HOME", "/root", 1);
+            if (command) execl("/bin/sh", "sh", "-c", command, nullptr);
             execl("/bin/bash", "-bash", nullptr);
+        } else if (command) {
+            execl("/bin/su", "su", "-l", user.c_str(), "-c", command, nullptr);
         } else {
             /* su of the container: the login environment of the user */
             execl("/bin/su", "su", "-l", user.c_str(), nullptr);

@@ -40,6 +40,8 @@ constexpr char kPermission[] = "org.linuxtabp11.permission.MANAGE_LINUX_CONTAINE
 constexpr char kMountDir[] = "/mnt/linuxcontainer";
 constexpr auto kStartTimeout = std::chrono::seconds(15);
 constexpr auto kStopTimeout = std::chrono::seconds(10);
+constexpr int64_t kMinSize = 256LL << 20;
+constexpr int64_t kMaxSize = 1LL << 40;
 
 Status Error(int code, const std::string& msg) {
     LOG(ERROR) << msg;
@@ -70,9 +72,9 @@ bool ValidUser(const std::string& user) {
  * clone and exec it only uses async-signal-safe calls.
  */
 pid_t CloneAndExec(unsigned long ns_flags, int cgroup_fd, const char* exe, char* const argv[],
-                   const std::vector<int>& keep_fds) {
+                   const std::vector<int>& keep_fds, int stdin_fd = -1) {
     struct clone_args args = {};
-    args.flags = ns_flags | CLONE_INTO_CGROUP;
+    args.flags = ns_flags | (cgroup_fd >= 0 ? CLONE_INTO_CGROUP : 0);
     args.exit_signal = SIGCHLD;
     args.cgroup = static_cast<uint64_t>(cgroup_fd);
     pid_t pid = static_cast<pid_t>(syscall(__NR_clone3, &args, sizeof(args)));
@@ -85,6 +87,7 @@ pid_t CloneAndExec(unsigned long ns_flags, int cgroup_fd, const char* exe, char*
         int flags = fcntl(fd, F_GETFD);
         fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC);
     }
+    if (stdin_fd >= 0 && dup2(stdin_fd, 0) < 0) _exit(127);
     static char* const kEnv[] = {const_cast<char*>("PATH=/system/bin"), nullptr};
     execve(exe, argv, kEnv);
     _exit(127);
@@ -245,7 +248,92 @@ Status LinuxContainerService::stop(const std::string& name) {
     }
 }
 
+int LinuxContainerService::RunAndWait(char* const argv[], int stdin_fd) {
+    std::unique_lock<std::mutex> l(mu_);
+    pid_t pid = CloneAndExec(0, -1, argv[0], argv, {}, stdin_fd);
+    if (pid < 0) {
+        PLOG(ERROR) << "clone " << argv[0];
+        return -1;
+    }
+    /* Held mu_ since the clone: the reaper sees the helper among helpers_ */
+    helpers_.insert(pid);
+    helper_cv_.wait(l, [&] { return helper_status_.count(pid) != 0; });
+    int status = helper_status_[pid];
+    helper_status_.erase(pid);
+    return status;
+}
+
+Status LinuxContainerService::createContainer(const std::string& name,
+                                              const ParcelFileDescriptor& rootfs,
+                                              int64_t sizeBytes) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!ValidName(name))
+        return Error(ILinuxContainerService::ERROR_CREATE_FAILED, "invalid name " + name);
+    if (sizeBytes < kMinSize || sizeBytes > kMaxSize)
+        return Error(ILinuxContainerService::ERROR_CREATE_FAILED, "invalid size");
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (Exists(name) || creating_.count(name))
+            return Error(ILinuxContainerService::ERROR_EXISTS, name + " exists");
+        creating_.insert(name);
+    }
+    auto done = [&] {
+        std::lock_guard<std::mutex> l(mu_);
+        creating_.erase(name);
+    };
+
+    /* Built aside, under a name no one lists, and renamed when complete */
+    std::string tmp = dir_ + "/." + name + ".img.new";
+    unlink(tmp.c_str());
+    auto fail = [&](const std::string& msg) {
+        unlink(tmp.c_str());
+        done();
+        return Error(ILinuxContainerService::ERROR_CREATE_FAILED, name + ": " + msg);
+    };
+    {
+        unique_fd fd(open(tmp.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        if (fd < 0 || ftruncate(fd.get(), sizeBytes) < 0)
+            return fail(std::string("image: ") + strerror(errno));
+    }
+    std::string label = name.substr(0, 16);
+    char* const mkfs[] = {const_cast<char*>("/system/bin/mke2fs"), const_cast<char*>("-q"),
+                          const_cast<char*>("-t"), const_cast<char*>("ext4"),
+                          const_cast<char*>("-L"), label.data(), tmp.data(), nullptr};
+    if (RunAndWait(mkfs, -1) != 0) return fail("mke2fs failed");
+
+    mkdir(kMountDir, 0755);
+    std::string mount_point = std::string(kMountDir) + "/.create-" + name;
+    char* const extract[] = {const_cast<char*>(self_exe_.c_str()), const_cast<char*>("--extract"),
+                             tmp.data(), mount_point.data(), nullptr};
+    int status = RunAndWait(extract, rootfs.get());
+    rmdir(mount_point.c_str());
+    if (status != 0) return fail("extracting the root filesystem failed (see logcat)");
+
+    if (rename(tmp.c_str(), Image(name).c_str()) < 0)
+        return fail(std::string("rename: ") + strerror(errno));
+    done();
+    LOG(INFO) << name << ": created";
+    return Status::ok();
+}
+
+Status LinuxContainerService::deleteContainer(const std::string& name) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    std::lock_guard<std::mutex> l(mu_);
+    ContainerState state = containers_[name].state;
+    if (state != ContainerState::STOPPED && state != ContainerState::ERROR)
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is " + toString(state));
+    if (unlink(Image(name).c_str()) < 0)
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE,
+                     name + ": " + strerror(errno));
+    containers_.erase(name);
+    LOG(INFO) << name << ": deleted";
+    return Status::ok();
+}
+
 Status LinuxContainerService::openTerminal(const std::string& name, const std::string& user,
+                                           const std::optional<std::string>& command,
                                            int32_t cols, int32_t rows,
                                            TerminalSession* session) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
@@ -275,8 +363,10 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
 
     std::string pid_arg = std::to_string(c.init_pid), pts_arg = std::to_string(ptn);
     std::string user_arg = user;
+    std::string command_arg = command.value_or("");
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--attach"),
-                          pid_arg.data(), pts_arg.data(), user_arg.data(), nullptr};
+                          pid_arg.data(), pts_arg.data(), user_arg.data(),
+                          command ? command_arg.data() : nullptr, nullptr};
     unique_fd cgroup = OpenCgroup(name);
     if (cgroup < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, name + ": no cgroup");
@@ -326,6 +416,11 @@ void LinuxContainerService::Reaper() {
         pid_t pid;
         while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
             std::lock_guard<std::mutex> l(mu_);
+            if (helpers_.erase(pid)) {
+                helper_status_[pid] = status;
+                helper_cv_.notify_all();
+                continue;
+            }
             if (auto s = sessions_.find(pid); s != sessions_.end()) {
                 int id = s->second;
                 sessions_.erase(s);

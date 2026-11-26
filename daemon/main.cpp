@@ -31,6 +31,8 @@ int main(int argc, char** argv) {
         return linuxcontainer::RunContainerInit(argc, argv);
     if (argc > 1 && strcmp(argv[1], "--attach") == 0)
         return linuxcontainer::RunAttach(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "--extract") == 0)
+        return linuxcontainer::RunExtract(argc, argv);
 
     android::base::InitLogging(argv, android::base::LogdLogger(android::base::SYSTEM));
 
