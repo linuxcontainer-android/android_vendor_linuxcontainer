@@ -104,6 +104,10 @@ allow linuxcontainerd { e2fs_exec toolbox_exec }:file rx_file_perms;
 # mke2fs checks whether the target is mounted or a swap, through the devices
 dontaudit linuxcontainerd dev_type:{ blk_file chr_file } getattr;
 dontaudit linuxcontainerd proc_swaps:file r_file_perms;
+# ... and probes the image with the ioctls of block devices, and the ext4
+# features of the kernel: a file image does without
+dontaudit linuxcontainerd linuxcontainer_data_file:file ioctl;
+dontaudit linuxcontainerd sysfs_fs_ext4_features:dir search;
 allow linuxcontainerd linuxcontainer_mnt_file:dir rmdir;
 allow linuxcontainerd linuxcontainer_file:{ fifo_file sock_file } create_file_perms;
 allow linuxcontainerd linuxcontainer_file:dir { create_dir_perms rename reparent };

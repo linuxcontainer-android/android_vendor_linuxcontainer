@@ -1,6 +1,6 @@
 /*
  * The settings of a container: a few "key=value" lines next to its image.
- *   init=minimal|systemd
+ *   init=minimal|image ("systemd" is read as image)
  *   memory_max=BYTES
  *   swap_max=BYTES
  *   pids_max=N
@@ -30,7 +30,7 @@ Config LoadConfig(const std::string& path) {
         std::string value = ::android::base::Trim(line.substr(eq + 1));
         int64_t n;
         if (key == "init") {
-            config.systemd = value == "systemd";
+            config.image_init = value == "image" || value == "systemd";
         } else if (key == "memory_max" && ::android::base::ParseInt(value, &n) && n > 0) {
             config.limits.memory_max = n;
         } else if (key == "swap_max" && ::android::base::ParseInt(value, &n) && n >= 0) {
@@ -43,7 +43,7 @@ Config LoadConfig(const std::string& path) {
 }
 
 bool SaveConfig(const std::string& path, const Config& config) {
-    std::string text = std::string("init=") + (config.systemd ? "systemd" : "minimal") + "\n" +
+    std::string text = std::string("init=") + (config.image_init ? "image" : "minimal") + "\n" +
                        "memory_max=" + std::to_string(config.limits.memory_max) + "\n" +
                        "swap_max=" + std::to_string(config.limits.swap_max) + "\n" +
                        "pids_max=" + std::to_string(config.limits.pids_max) + "\n";

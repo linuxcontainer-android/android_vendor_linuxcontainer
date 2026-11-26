@@ -65,7 +65,7 @@ class LinuxContainerService : public BnLinuxContainerService {
     struct Container {
         ContainerState state = ContainerState::STOPPED;
         pid_t init_pid = -1;
-        bool systemd = false;  // its init is systemd (stopped with SIGRTMIN+3)
+        char init_kind = 1;  // what its init is (InitKind): how it is stopped
     };
 
     Status CheckCaller();

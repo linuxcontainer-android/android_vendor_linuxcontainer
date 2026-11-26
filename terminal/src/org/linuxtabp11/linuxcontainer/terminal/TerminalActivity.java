@@ -188,6 +188,14 @@ public class TerminalActivity extends AppCompatActivity
             public void handleOnBackPressed() {
                 if (!mShowingContainers && mCurrent != null && mCurrent.isRunning()) {
                     mCurrent.writeCodePoint(false, 27);
+                    return;
+                }
+                /* From the containers: back to a terminal, or, with none, the window closes */
+                List<TerminalSession> sessions = mService != null
+                        ? mService.sessionsOf(mWindow) : java.util.Collections.emptyList();
+                if (mShowingContainers && !sessions.isEmpty()) {
+                    select(mCurrent != null && sessions.contains(mCurrent)
+                            ? mCurrent : sessions.get(sessions.size() - 1));
                 } else {
                     finish();
                 }

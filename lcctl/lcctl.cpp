@@ -101,7 +101,7 @@ void Usage() {
             "       lcctl shell NAME [USER]\n"
             "       lcctl create NAME SIZE_MB < ROOTFS.tar\n"
             "       lcctl delete NAME\n"
-            "       lcctl config NAME [minimal|systemd] [MEMORY_MB SWAP_MB PIDS]\n");
+            "       lcctl config NAME [minimal|image] [MEMORY_MB SWAP_MB PIDS]\n");
 }
 
 }  // namespace
@@ -148,7 +148,7 @@ int main(int argc, char** argv) {
     if (cmd == "config") {
         org::linuxtabp11::linuxcontainer::ContainerConfig config;
         if (int r = Check(svc->getConfig(name, &config))) return r;
-        if (argc > 3) config.systemd = std::string(argv[3]) == "systemd";
+        if (argc > 3) config.imageInit = std::string(argv[3]) != "minimal";
         if (argc > 6) {
             config.memoryMaxBytes = atoll(argv[4]) << 20;
             config.swapMaxBytes = atoll(argv[5]) << 20;
@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
             if (int r = Check(svc->setConfig(name, config))) return r;
         }
         printf("init=%s memory=%lld MB swap=%lld MB pids=%d\n",
-               config.systemd ? "systemd" : "minimal",
+               config.imageInit ? "image" : "minimal",
                static_cast<long long>(config.memoryMaxBytes >> 20),
                static_cast<long long>(config.swapMaxBytes >> 20), config.pidsMax);
         return 0;

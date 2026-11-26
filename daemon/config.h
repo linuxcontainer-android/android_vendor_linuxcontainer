@@ -8,7 +8,7 @@ namespace linuxcontainer {
 
 /* The settings of a container, kept next to its image (NAME.conf) */
 struct Config {
-    bool systemd = false;
+    bool image_init = false;  // the init of the image, not the minimal one
     Limits limits;
 };
 

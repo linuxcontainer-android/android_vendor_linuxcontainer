@@ -221,11 +221,11 @@ final class ContainersPanel {
             ContainerConfig config = mContainers.getConfig(item.name);
             mActivity.runOnUiThread(() -> {
                 View form = LayoutInflater.from(mActivity).inflate(R.layout.settings_dialog, null);
-                MaterialSwitch systemd = form.findViewById(R.id.systemd);
+                MaterialSwitch imageInit = form.findViewById(R.id.image_init);
                 EditText memory = form.findViewById(R.id.memory);
                 EditText swap = form.findViewById(R.id.swap);
                 EditText pids = form.findViewById(R.id.pids);
-                systemd.setChecked(config.systemd);
+                imageInit.setChecked(config.imageInit);
                 memory.setText(String.valueOf(config.memoryMaxBytes >> 20));
                 swap.setText(String.valueOf(config.swapMaxBytes >> 20));
                 pids.setText(String.valueOf(config.pidsMax));
@@ -236,13 +236,13 @@ final class ContainersPanel {
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(android.R.string.ok, (d, w) -> {
                             ContainerConfig c = new ContainerConfig();
-                            c.systemd = systemd.isChecked();
+                            c.imageInit = imageInit.isChecked();
                             c.memoryMaxBytes = parse(memory) << 20;
                             c.swapMaxBytes = parse(swap) << 20;
                             c.pidsMax = (int) parse(pids);
                             background(() -> {
                                 mContainers.setConfig(item.name, c);
-                                if (running && c.systemd != config.systemd) {
+                                if (running && c.imageInit != config.imageInit) {
                                     mActivity.runOnUiThread(() -> Snackbar.make(mRoot,
                                             R.string.restart_for_init,
                                             Snackbar.LENGTH_LONG).show());
@@ -421,6 +421,7 @@ final class ContainersPanel {
         final TextView name;
         final TextView state;
         final LinearProgressIndicator progress;
+        final LinearProgressIndicator usage;
         final View actions;
         final MaterialButton open;
         final MaterialButton startStop;
@@ -433,6 +434,7 @@ final class ContainersPanel {
             name = v.findViewById(R.id.name);
             state = v.findViewById(R.id.state);
             progress = v.findViewById(R.id.progress);
+            usage = v.findViewById(R.id.usage);
             actions = v.findViewById(R.id.actions);
             open = v.findViewById(R.id.open);
             startStop = v.findViewById(R.id.start_stop);
@@ -468,6 +470,9 @@ final class ContainersPanel {
                 if (item.creation.percent >= 0) h.progress.setProgress(item.creation.percent);
             }
             h.actions.setVisibility(creating ? View.GONE : View.VISIBLE);
+            boolean known = !creating && item.used >= 0 && item.size > 0;
+            h.usage.setVisibility(known ? View.VISIBLE : View.GONE);
+            if (known) h.usage.setProgress((int) Math.min(1000, item.used * 1000 / item.size));
             boolean running = item.state == ContainerState.RUNNING;
             boolean busy = item.state == ContainerState.STARTING
                     || item.state == ContainerState.STOPPING;

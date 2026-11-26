@@ -234,7 +234,7 @@ void StartConsoleRelay(int master) {
 }
 
 bool SetupRootfs(const std::string& image, const std::string& root,
-                 const std::string& hostname, bool systemd, int* console_master) {
+                 const std::string& hostname, bool image_init, int* console_master) {
     /* Nothing of what follows may leak back into the namespace of Android */
     if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return false;
     if (!MountImage(image, root)) return false;
@@ -245,10 +245,11 @@ bool SetupRootfs(const std::string& image, const std::string& root,
     /*
      * The root of the container's view is its own cgroup, under the one with
      * its limits, which it cannot see. Read-only for the minimal init, which
-     * makes no cgroups; writable for systemd, which manages its subtree.
+     * makes no cgroups; writable for the init of the image (systemd, OpenRC),
+     * which manages its subtree.
      */
     MountOrLog("cgroup2", root + "/sys/fs/cgroup", "cgroup2",
-               kNoExec | (systemd ? 0 : MS_RDONLY));
+               kNoExec | (image_init ? 0 : MS_RDONLY));
 
     const std::string dev = root + "/dev";
     if (!MountOrLog("tmpfs", dev, "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=755,size=65536k"))
@@ -348,16 +349,37 @@ static void SetOomScoreAdj() {
     if (fd >= 0) close(fd);
 }
 
+/* The init of the image, and what it is */
+static std::string FindImageInit(char* kind) {
+    for (const char* init : {"/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd"}) {
+        /*
+         * stat, not access(X_OK): that would be an execute check of SELinux, and
+         * this process is not yet in the domain that executes the container's files
+         */
+        struct stat st;
+        if (stat(init, &st) != 0 || !S_ISREG(st.st_mode) || !(st.st_mode & 0111)) continue;
+        char real[PATH_MAX];
+        std::string target = realpath(init, real) ? real : init;
+        if (target.find("systemd") != std::string::npos) *kind = kInitSystemd;
+        else if (target.size() >= 7 && target.compare(target.size() - 7, 7, "busybox") == 0)
+            *kind = kInitBusybox;
+        else *kind = kInitOther;
+        return init;
+    }
+    return "";
+}
+
 /*
- * systemd as PID 1 of the container: the one of the image, in the domain of
- * the container's programs, told that it runs in a container (container=,
- * as LXC does). It manages its own cgroup subtree and stops on SIGRTMIN+3.
+ * The init of the image as PID 1 of the container (systemd, OpenRC,
+ * BusyBox...), in the domain of the container's programs, told that it runs
+ * in a container (container=, as LXC does). It manages its own cgroup subtree.
  */
-static void ExecSystemd() {
+static void ExecImageInit(const std::string& init, char kind) {
     if (is_selinux_enabled() > 0 && setcon("u:r:linuxcontainer:s0") < 0 && errno != EINVAL) {
         Log("setcon linuxcontainer: %s", strerror(errno));
         return;
     }
+    umask(022);
     clearenv();
     setenv("container", "lxc", 1);
     setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
@@ -366,22 +388,25 @@ static void ExecSystemd() {
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
     /*
-     * Its messages to the console (logcat). Masked: what would configure the
-     * network (Android's) and a login on the console (a pipe, not a terminal).
-     * In a container systemd takes such options as the kernel command line.
+     * systemd: its messages to the console (logcat). Masked: what would
+     * configure the network (Android's) and a login on the console (it is not
+     * a terminal of the user). In a container systemd takes such options as
+     * the kernel command line.
      */
-    for (const char* init : {"/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd"}) {
-        execl(init, init, "--log-target=console", "systemd.mask=systemd-networkd.service",
-              "systemd.mask=systemd-networkd.socket",
+    if (kind == kInitSystemd) {
+        execl(init.c_str(), init.c_str(), "--log-target=console",
+              "systemd.mask=systemd-networkd.service", "systemd.mask=systemd-networkd.socket",
               "systemd.mask=systemd-networkd-wait-online.service",
               "systemd.mask=console-getty.service", nullptr);
+    } else {
+        execl(init.c_str(), "init", nullptr);
     }
-    Log("no init to execute: %s", strerror(errno));
+    Log("exec %s: %s", init.c_str(), strerror(errno));
 }
 
 int RunContainerInit(int argc, char** argv) {
     if (argc != 8) {
-        Log("usage: --init IMAGE MOUNTPOINT HOSTNAME READY_FD minimal|systemd CONSOLE_FD");
+        Log("usage: --init IMAGE MOUNTPOINT HOSTNAME READY_FD minimal|image CONSOLE_FD");
         return 2;
     }
     int console_fd = atoi(argv[7]);
@@ -389,7 +414,7 @@ int RunContainerInit(int argc, char** argv) {
     const std::string root = argv[3];
     const std::string hostname = argv[4];
     int ready_fd = atoi(argv[5]);
-    const bool systemd = strcmp(argv[6], "systemd") == 0;
+    const bool image_init = strcmp(argv[6], "minimal") != 0;
 
     if (getpid() != 1) {
         Log("--init must run as PID 1 of a new PID namespace");
@@ -405,7 +430,7 @@ int RunContainerInit(int argc, char** argv) {
     }
     /* The init keeps -1000: an OOM in the container kills its programs, not the container */
     int console_master = -1;
-    if (!SetupRootfs(image, root, hostname, systemd, &console_master)) return 1;
+    if (!SetupRootfs(image, root, hostname, image_init, &console_master)) return 1;
     DropHostCapabilities();
 
     /* Its stdio was the daemon's: input from nowhere, output to the console (logcat) */
@@ -418,11 +443,14 @@ int RunContainerInit(int argc, char** argv) {
     dup2(console_fd, 2);
     close(console_fd);
     if (console_master >= 0) StartConsoleRelay(console_master);
-    char ok = 1;
-    write(ready_fd, &ok, 1);
+    /* Ready: the byte says which init runs, how the service will stop it */
+    char kind = kInitMinimal;
+    std::string init = image_init ? FindImageInit(&kind) : "";
+    if (init.empty()) kind = kInitMinimal;
+    write(ready_fd, &kind, 1);
     close(ready_fd);
-    /* If systemd cannot start, the minimal init keeps the container up */
-    if (systemd) ExecSystemd();
+    /* If the image's init cannot start, the minimal one keeps the container up */
+    if (!init.empty()) ExecImageInit(init, kind);
     InitLoop();
 }
 
@@ -532,6 +560,8 @@ int RunAttach(int argc, char** argv) {
             Log("linuxcontainer not in the SELinux policy: session in the daemon's domain");
         }
 
+        /* The usual umask of a login, not the service's (077, from init) */
+        umask(022);
         clearenv();
         setenv("TERM", "xterm-256color", 1);
         setenv("LANG", "C.UTF-8", 1);

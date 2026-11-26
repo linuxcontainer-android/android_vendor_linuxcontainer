@@ -30,6 +30,7 @@
 #include "cgroup.h"
 #include "config.h"
 #include "files.h"
+#include "runtime.h"
 
 namespace linuxcontainer {
 
@@ -43,8 +44,8 @@ constexpr char kPermission[] = "org.linuxtabp11.permission.MANAGE_LINUX_CONTAINE
 constexpr char kMountDir[] = "/mnt/linuxcontainer";
 constexpr auto kStartTimeout = std::chrono::seconds(15);
 constexpr auto kStopTimeout = std::chrono::seconds(10);
-/* systemd stops its services first */
-constexpr auto kSystemdStopTimeout = std::chrono::seconds(30);
+/* The init of an image stops its services first */
+constexpr auto kImageInitStopTimeout = std::chrono::seconds(30);
 /* SIGRTMIN+3 of the C library of the container (glibc: SIGRTMIN is 34), halt for systemd */
 constexpr int kSystemdHalt = 37;
 constexpr int64_t kMinMemory = 128LL << 20;
@@ -212,7 +213,7 @@ Status LinuxContainerService::start(const std::string& name) {
     }
     unique_fd console_rd(console[0]), console_wr(console[1]);
     std::string fd_arg = std::to_string(ready_wr.get());
-    std::string init_arg = config.systemd ? "systemd" : "minimal";
+    std::string init_arg = config.image_init ? "image" : "minimal";
     std::string console_arg = std::to_string(console_wr.get());
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
                           image.data(), mount_point.data(), const_cast<char*>(name.c_str()),
@@ -241,18 +242,19 @@ Status LinuxContainerService::start(const std::string& name) {
         fclose(f);
     }).detach();
     c.init_pid = pid;
-    c.systemd = config.systemd;
 
     /* The init reports once the rootfs is set up, or exits */
     struct pollfd pfd = {ready_rd.get(), POLLIN, 0};
     char ok = 0;
     int n = poll(&pfd, 1, std::chrono::milliseconds(kStartTimeout).count());
-    if (n <= 0 || read(ready_rd.get(), &ok, 1) != 1 || ok != 1) {
+    /* The byte says which init runs (InitKind) */
+    if (n <= 0 || read(ready_rd.get(), &ok, 1) != 1 || ok < kInitMinimal || ok > kInitOther) {
         kill(pid, SIGKILL);
         SetState(name, ContainerState::ERROR);
         return Error(ILinuxContainerService::ERROR_START_FAILED,
                      name + ": the container init failed (see logcat)");
     }
+    c.init_kind = ok;
     SetState(name, ContainerState::RUNNING);
     return Status::ok();
 }
@@ -263,20 +265,21 @@ Status LinuxContainerService::stop(const std::string& name) {
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
 
     pid_t pid;
-    bool systemd;
+    char kind;
     {
         std::lock_guard<std::mutex> l(mu_);
         Container& c = containers_[name];
         if (c.state != ContainerState::RUNNING) return Status::ok();
         pid = c.init_pid;
-        systemd = c.systemd;
+        kind = c.init_kind;
         SetState(name, ContainerState::STOPPING);
     }
-    kill(pid, systemd ? kSystemdHalt : SIGTERM);
+    /* Each init has its signal to power off: systemd SIGRTMIN+3, BusyBox SIGUSR2 */
+    kill(pid, kind == kInitSystemd ? kSystemdHalt : kind == kInitBusybox ? SIGUSR2 : SIGTERM);
 
     /* The reaper sets STOPPED when the init exits; after a while, force it */
     auto deadline = std::chrono::steady_clock::now() +
-                    (systemd ? kSystemdStopTimeout : kStopTimeout);
+                    (kind == kInitMinimal ? kStopTimeout : kImageInitStopTimeout);
     for (;;) {
         {
             std::lock_guard<std::mutex> l(mu_);
@@ -495,7 +498,7 @@ Status LinuxContainerService::getConfig(
     if (!Exists(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     Config config = LoadConfig(ConfigPath(name));
-    out->systemd = config.systemd;
+    out->imageInit = config.image_init;
     out->memoryMaxBytes = config.limits.memory_max;
     out->swapMaxBytes = config.limits.swap_max;
     out->pidsMax = static_cast<int32_t>(config.limits.pids_max);
@@ -514,13 +517,13 @@ Status LinuxContainerService::setConfig(
         in.swapMaxBytes > ram || in.pidsMax < kMinPids)
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": invalid limits");
     Config config;
-    config.systemd = in.systemd;
+    config.image_init = in.imageInit;
     config.limits = Limits{in.memoryMaxBytes, in.swapMaxBytes, in.pidsMax};
     if (!SaveConfig(ConfigPath(name), config))
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": cannot save");
     std::lock_guard<std::mutex> l(mu_);
     if (containers_[name].state == ContainerState::RUNNING) ApplyLimits(name, config.limits);
-    LOG(INFO) << name << ": init " << (config.systemd ? "systemd" : "minimal") << ", memory "
+    LOG(INFO) << name << ": init " << (config.image_init ? "image" : "minimal") << ", memory "
               << config.limits.memory_max << ", swap " << config.limits.swap_max << ", pids "
               << config.limits.pids_max;
     return Status::ok();

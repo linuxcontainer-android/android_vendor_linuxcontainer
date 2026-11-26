@@ -41,8 +41,8 @@
     <string name="state_error">Errore</string>
     <string name="settings">Impostazioni</string>
     <string name="settings_title"><xliff:g id="name">%1$s</xliff:g>: impostazioni</string>
-    <string name="use_systemd">Avvia con systemd</string>
-    <string name="use_systemd_summary">I servizi (ssh, cron, timer) partono con il container, che impiega qualche secondo e un po\' di memoria in più. Altrimenti gira un init minimo, e solo le sessioni del terminale.</string>
+    <string name="use_image_init">Avvia con l\'init dell\'immagine</string>
+    <string name="use_image_init_summary">L\'init della distribuzione (systemd, OpenRC, BusyBox…) fa partire i servizi (ssh, cron, timer) con il container, che impiega qualche secondo e un po\' di memoria in più. Altrimenti gira un init minimo, e solo le sessioni del terminale.</string>
     <string name="memory_limit">Limite di memoria</string>
     <string name="swap_limit">Limite di swap</string>
     <string name="pids_limit">Processi al massimo</string>
