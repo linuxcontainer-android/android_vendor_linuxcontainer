@@ -27,7 +27,9 @@ import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -39,7 +41,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class SessionService extends Service implements TerminalSessionClient {
     private static final String TAG = "LinuxTerminal";
     private static final String SERVICE = "linuxcontainer";
-    private static final String DEFAULT_CONTAINER = "debian";
     static final String USER = "user";
     private static final int TRANSCRIPT_ROWS = 2000;
     private static final String CHANNEL = "sessions";
@@ -53,7 +54,7 @@ public class SessionService extends Service implements TerminalSessionClient {
 
         void onTextChanged(TerminalSession session);
 
-        void onSessionStartFailed(String message);
+        void onSessionStartFailed(int window, String message);
     }
 
     /** A session and the window whose tab it is. */
@@ -80,6 +81,8 @@ public class SessionService extends Service implements TerminalSessionClient {
     private final List<Entry> mEntries = new ArrayList<>();
     private final List<Listener> mListeners = new CopyOnWriteArrayList<>();
     private int mNextWindow = MAIN_WINDOW + 1;
+    /* Sessions being opened, by window (main thread) */
+    private final Map<Integer, Integer> mOpening = new HashMap<>();
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -123,6 +126,30 @@ public class SessionService extends Service implements TerminalSessionClient {
         notifyChanged();
     }
 
+    /** Whether sessions are being opened for a window. */
+    boolean opening(int window) {
+        return mOpening.getOrDefault(window, 0) > 0;
+    }
+
+    private void opened(int window) {
+        mOpening.merge(window, -1, Integer::sum);
+    }
+
+    /** A running container, or null: blocking, off the main thread. */
+    String firstRunning() {
+        IBinder binder = ServiceManager.checkService(SERVICE);
+        if (binder == null) return null;
+        try {
+            ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
+            for (String name : service.listContainers()) {
+                if (service.getState(name) == ContainerState.RUNNING) return name;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "firstRunning", e);
+        }
+        return null;
+    }
+
     /** The container of a session, or null. */
     String containerOf(TerminalSession session) {
         for (Entry e : mEntries) if (e.session == session) return e.container;
@@ -130,28 +157,28 @@ public class SessionService extends Service implements TerminalSessionClient {
     }
 
     /**
-     * Opens a new session for WINDOW, starting the container if needed: on
-     * CONTAINER (null: debian, or the first one), for USER (null: the usual
-     * one), running COMMAND (null: a login shell).
+     * Opens a new session for WINDOW on CONTAINER, starting it if needed, for
+     * USER (null: the usual one), running COMMAND (null: a login shell).
      */
     void openSession(int window, String container, String user, String command) {
+        mOpening.merge(window, 1, Integer::sum);
         new Thread(() -> {
             try {
                 IBinder binder = ServiceManager.checkService(SERVICE);
                 if (binder == null) {
-                    failed(getString(R.string.containers_off));
+                    failed(window, getString(R.string.containers_off));
                     return;
                 }
                 ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
                 String[] names = service.listContainers();
                 if (names.length == 0) {
-                    failed(getString(R.string.no_container));
+                    failed(window, getString(R.string.no_container));
                     return;
                 }
                 String name = container;
                 if (name == null || !Arrays.asList(names).contains(name)) {
-                    name = Arrays.asList(names).contains(DEFAULT_CONTAINER)
-                            ? DEFAULT_CONTAINER : names[0];
+                    failed(window, getString(R.string.no_container));
+                    return;
                 }
                 if (service.getState(name) != ContainerState.RUNNING) service.start(name);
                 org.linuxtabp11.linuxcontainer.TerminalSession ts = service.openTerminal(
@@ -162,12 +189,13 @@ public class SessionService extends Service implements TerminalSessionClient {
                             new ContainerPty(ts.pty), TRANSCRIPT_ROWS, this);
                     s.mSessionName = opened;
                     mEntries.add(new Entry(s, opened, window));
+                    opened(window);
                     updateForeground();
                     notifyChanged();
                 });
             } catch (Exception e) {
                 Log.e(TAG, "openSession", e);
-                failed(getString(R.string.error, e.getMessage()));
+                failed(window, getString(R.string.error, e.getMessage()));
             }
         }, "LinuxTerminalOpen").start();
     }
@@ -184,9 +212,10 @@ public class SessionService extends Service implements TerminalSessionClient {
         notifyChanged();
     }
 
-    private void failed(String message) {
+    private void failed(int window, String message) {
         mMain.post(() -> {
-            for (Listener l : mListeners) l.onSessionStartFailed(message);
+            opened(window);
+            for (Listener l : mListeners) l.onSessionStartFailed(window, message);
         });
     }
 

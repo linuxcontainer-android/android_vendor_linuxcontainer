@@ -19,6 +19,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -56,8 +57,8 @@ public class TerminalActivity extends Activity
     private int mWindow;
     private SessionService mService;
     private TerminalSession mCurrent;
-    /* A session is being opened: no tabs is not a reason to close */
-    private boolean mOpening;
+    /* Looking for a container to open: no tabs is not a reason to close */
+    private boolean mChoosing;
     /* The sessions this window has shown: a new one (from here or elsewhere) gets the view */
     private final Set<TerminalSession> mKnown = new HashSet<>();
 
@@ -66,10 +67,13 @@ public class TerminalActivity extends Activity
         public void onServiceConnected(ComponentName name, IBinder binder) {
             mService = ((SessionService.LocalBinder) binder).getService();
             mService.addListener(TerminalActivity.this);
-            if (mService.sessionsOf(mWindow).isEmpty()) {
-                newTab();
-            } else {
+            if (!mService.sessionsOf(mWindow).isEmpty()) {
                 onSessionsChanged();
+            } else if (mService.opening(mWindow)) {
+                /* A tab on its way (from the containers screen) */
+                showMessage(getString(R.string.starting));
+            } else {
+                chooseContainer();
             }
         }
 
@@ -144,6 +148,20 @@ public class TerminalActivity extends Activity
 
         bindService(new Intent(this, SessionService.class), mConnection,
                 Context.BIND_AUTO_CREATE);
+
+        /*
+         * Back (key or gesture) is Esc for the programs of the container; the
+         * window closes with its own button. Gestures come as this callback,
+         * not as a key, to apps of this SDK.
+         */
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                    if (mCurrent != null && mCurrent.isRunning()) {
+                        mCurrent.writeCodePoint(false, 27);
+                    } else {
+                        finish();
+                    }
+                });
     }
 
     @Override
@@ -163,13 +181,38 @@ public class TerminalActivity extends Activity
         super.onDestroy();
     }
 
+    /* A new tab on the container of the tab in view, or a container to choose */
     private void newTab() {
         if (mService == null) return;
-        mOpening = true;
-        if (mCurrent == null) showMessage(getString(R.string.starting));
-        /* On the container of the tab in view */
-        mService.openSession(mWindow,
-                mCurrent != null ? mService.containerOf(mCurrent) : null, null, null);
+        String container = mCurrent != null ? mService.containerOf(mCurrent) : null;
+        if (container == null) {
+            chooseContainer();
+            return;
+        }
+        mService.openSession(mWindow, container, null, null);
+    }
+
+    /*
+     * A window without tabs: on a running container, or none is started
+     * behind the user's back: the containers screen, to choose one
+     */
+    private void chooseContainer() {
+        mChoosing = true;
+        SessionService service = mService;
+        new Thread(() -> {
+            String running = service.firstRunning();
+            runOnUiThread(() -> {
+                mChoosing = false;
+                if (isDestroyed() || mService == null) return;
+                if (running != null) {
+                    showMessage(getString(R.string.starting));
+                    mService.openSession(mWindow, running, null, null);
+                } else {
+                    startActivity(new Intent(this, ContainersActivity.class));
+                    finish();
+                }
+            });
+        }, "LinuxTerminalChoose").start();
     }
 
     private void newWindow() {
@@ -274,7 +317,7 @@ public class TerminalActivity extends Activity
         if (sessions.isEmpty()) {
             mCurrent = null;
             refreshTabs();
-            if (!mOpening) finish();
+            if (!mChoosing && !mService.opening(mWindow)) finish();
             return;
         }
         TerminalSession fresh = null;
@@ -283,7 +326,6 @@ public class TerminalActivity extends Activity
         mKnown.addAll(sessions);
         if (fresh != null) {
             /* A new tab, opened here or by the containers screen: show it */
-            mOpening = false;
             select(fresh);
             showKeyboard();
             return;
@@ -301,8 +343,8 @@ public class TerminalActivity extends Activity
     }
 
     @Override
-    public void onSessionStartFailed(String message) {
-        mOpening = false;
+    public void onSessionStartFailed(int window, String message) {
+        if (window != mWindow) return;
         if (mCurrent == null) showMessage(message);
         else Log.w(TAG, message);
     }
@@ -327,6 +369,7 @@ public class TerminalActivity extends Activity
 
     @Override
     public boolean shouldBackButtonBeMappedToEscape() {
+        /* Back is Esc, sent by the back callback (key and gesture alike): not twice */
         return false;
     }
 
