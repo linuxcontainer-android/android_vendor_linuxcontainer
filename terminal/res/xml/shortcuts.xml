@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The quick action that is always there: the containers -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="containers"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_containers"
+        android:shortcutShortLabel="@string/tab_containers"
+        android:shortcutLongLabel="@string/containers">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="org.linuxtabp11.linuxcontainer.terminal"
+            android:targetClass="org.linuxtabp11.linuxcontainer.terminal.TerminalActivity">
+            <extra
+                android:name="org.linuxtabp11.linuxcontainer.terminal.SHOW_CONTAINERS"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -123,3 +123,12 @@ allow linuxcontainerd priv_app:fifo_file r_file_perms;
 allow priv_app linuxcontainer_file:file { read write getattr append lock };
 # ... with the identity of the container's user (setfsuid, setfsgid)
 allow linuxcontainerd self:capability { setuid setgid };
+
+# Tests from adb, in debug builds only: lcctl create (debug builds only too)
+# hands the service its standard input, a file or a pipe of the root shell,
+# already open (Android denies opening the shell's files)
+userdebug_or_eng(`
+  allow linuxcontainerd su:fd use;
+  allow linuxcontainerd su:fifo_file r_file_perms;
+  allow linuxcontainerd shell_data_file:file { read getattr };
+')

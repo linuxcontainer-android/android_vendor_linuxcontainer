@@ -49,6 +49,10 @@ public class TerminalActivity extends AppCompatActivity
         implements TerminalViewClient, SessionService.Listener {
     private static final String TAG = "LinuxTerminal";
     static final String EXTRA_WINDOW = "org.linuxtabp11.linuxcontainer.terminal.WINDOW";
+    /* From the quick actions of the launcher: a new session on a container, or the containers */
+    static final String EXTRA_CONTAINER = "org.linuxtabp11.linuxcontainer.terminal.CONTAINER";
+    static final String EXTRA_SHOW_CONTAINERS =
+            "org.linuxtabp11.linuxcontainer.terminal.SHOW_CONTAINERS";
     private static final int MIN_FONT_SP = 6;
     private static final int MAX_FONT_SP = 40;
     /* The tab in view is part of the terminal: the same black */
@@ -66,6 +70,9 @@ public class TerminalActivity extends AppCompatActivity
     /* The containers, the first tab (it cannot be closed) */
     private ContainersPanel mPanel;
     private boolean mShowingContainers;
+    /* A session asked for (quick action) before the service was bound */
+    private String mPendingContainer;
+    private boolean mPendingShowContainers;
     /* The sessions this window has shown: a new one (from here or elsewhere) gets the view */
     private final Set<TerminalSession> mKnown = new HashSet<>();
 
@@ -74,7 +81,17 @@ public class TerminalActivity extends AppCompatActivity
         public void onServiceConnected(ComponentName name, IBinder binder) {
             mService = ((SessionService.LocalBinder) binder).getService();
             mService.addListener(TerminalActivity.this);
-            if (!mService.sessionsOf(mWindow).isEmpty()) {
+            if (mPendingContainer != null) {
+                String container = mPendingContainer;
+                mPendingContainer = null;
+                if (mService.sessionsOf(mWindow).isEmpty()) showMessage(getString(R.string.starting));
+                else onSessionsChanged();
+                mService.openSession(mWindow, container, null, null);
+            } else if (mPendingShowContainers) {
+                mPendingShowContainers = false;
+                onSessionsChanged();
+                showContainers();
+            } else if (!mService.sessionsOf(mWindow).isEmpty()) {
                 onSessionsChanged();
             } else if (mService.opening(mWindow)) {
                 /* A tab on its way */
@@ -175,6 +192,7 @@ public class TerminalActivity extends AppCompatActivity
         setContentView(root);
         mTerminalView.requestFocus();
 
+        handleIntent(getIntent());
         bindService(new Intent(this, SessionService.class), mConnection,
                 Context.BIND_AUTO_CREATE);
 
@@ -201,6 +219,25 @@ public class TerminalActivity extends AppCompatActivity
                 }
             }
         });
+    }
+
+    /* A quick action reaching a window that is already there */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        String container = intent.getStringExtra(EXTRA_CONTAINER);
+        if (container != null) {
+            if (mService != null) mService.openSession(mWindow, container, null, null);
+            else mPendingContainer = container;
+        } else if (intent.getBooleanExtra(EXTRA_SHOW_CONTAINERS, false)) {
+            if (mService != null) showContainers();
+            else mPendingShowContainers = true;
+        }
     }
 
     @Override

@@ -338,6 +338,7 @@ public class SessionService extends Service implements TerminalSessionClient {
                     s.mSessionName = opened;
                     mEntries.add(new Entry(s, opened, window));
                     opened(window);
+                    LauncherShortcuts.used(this, opened);
                     updateForeground();
                     notifyChanged();
                 });

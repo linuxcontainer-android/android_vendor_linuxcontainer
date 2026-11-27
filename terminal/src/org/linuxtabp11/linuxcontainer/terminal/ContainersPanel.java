@@ -136,6 +136,7 @@ final class ContainersPanel {
         background(() -> {
             String[] names = mContainers.listContainers();
             java.util.Arrays.sort(names);
+            LauncherShortcuts.containersChanged(mActivity, java.util.Arrays.asList(names));
             List<Item> items = new ArrayList<>();
             for (String name : names) {
                 Item item = new Item();

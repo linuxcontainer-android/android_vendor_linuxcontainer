@@ -66,4 +66,5 @@
     <string name="reset_tab_name">Automatic</string>
     <string name="loading_images">Getting the distributions…</string>
     <string name="tab_containers">Containers</string>
+    <string name="shortcut_new_session">New session on <xliff:g id="name">%1$s</xliff:g></string>
 </resources>
