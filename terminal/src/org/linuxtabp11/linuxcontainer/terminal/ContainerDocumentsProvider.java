@@ -87,8 +87,12 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         return slash <= 0 ? "/" : path.substring(0, slash);
     }
 
-    private static String home() {
-        return "/home/" + SessionService.USER;
+    private String user() {
+        return new TerminalSettings(getContext()).user();
+    }
+
+    private String home() {
+        return "/home/" + user();
     }
 
     private ILinuxContainerService service() throws FileNotFoundException {
@@ -144,7 +148,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String path = pathOf(documentId);
         MatrixCursor cursor = new MatrixCursor(projection != null ? projection : DOCUMENT_COLUMNS);
         try {
-            FileEntry e = running(container).statFile(container, SessionService.USER, path);
+            FileEntry e = running(container).statFile(container, user(), path);
             addRow(cursor, container, path, e);
         } catch (FileNotFoundException e) {
             throw e;
@@ -161,7 +165,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String path = pathOf(parentDocumentId);
         MatrixCursor cursor = new MatrixCursor(projection != null ? projection : DOCUMENT_COLUMNS);
         try {
-            for (FileEntry e : running(container).listFiles(container, SessionService.USER, path)) {
+            for (FileEntry e : running(container).listFiles(container, user(), path)) {
                 addRow(cursor, container, ("/".equals(path) ? "" : path) + "/" + e.name, e);
             }
         } catch (FileNotFoundException e) {
@@ -207,7 +211,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String container = containerOf(documentId);
         String path = pathOf(documentId);
         try {
-            FileEntry e = running(container).statFile(container, SessionService.USER, path);
+            FileEntry e = running(container).statFile(container, user(), path);
             return e.directory ? Document.MIME_TYPE_DIR : mimeOf(e.name);
         } catch (FileNotFoundException e) {
             throw e;
@@ -235,7 +239,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String path = pathOf(documentId);
         ParcelFileDescriptor file;
         try {
-            file = running(container).openFile(container, SessionService.USER, path, mode);
+            file = running(container).openFile(container, user(), path, mode);
         } catch (FileNotFoundException e) {
             throw e;
         } catch (Exception e) {
@@ -313,7 +317,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
             String name = i == 0 ? base : numbered(base, i, directory);
             String path = ("/".equals(parent) ? "" : parent) + "/" + name;
             try {
-                service.createFile(container, SessionService.USER, path, directory);
+                service.createFile(container, user(), path, directory);
                 notifyChildren(parentDocumentId);
                 return docId(container, path);
             } catch (android.os.ServiceSpecificException e) {
@@ -338,7 +342,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String container = containerOf(documentId);
         String path = pathOf(documentId);
         try {
-            running(container).deleteFile(container, SessionService.USER, path);
+            running(container).deleteFile(container, user(), path);
         } catch (FileNotFoundException e) {
             throw e;
         } catch (Exception e) {
@@ -355,7 +359,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String parent = parentOf(path);
         String to = ("/".equals(parent) ? "" : parent) + "/" + displayName.replace('/', '_');
         try {
-            running(container).renameFile(container, SessionService.USER, path, to);
+            running(container).renameFile(container, user(), path, to);
         } catch (FileNotFoundException e) {
             throw e;
         } catch (Exception e) {

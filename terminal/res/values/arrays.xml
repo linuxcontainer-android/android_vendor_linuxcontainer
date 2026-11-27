@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string-array name="font_names">
+        <item>Droid Sans Mono</item>
+        <item>Cutive Mono</item>
+    </string-array>
+    <string-array name="theme_names">
+        <item>Dark (default)</item>
+        <item>Light</item>
+        <item>Solarized Dark</item>
+        <item>Solarized Light</item>
+        <item>Dracula</item>
+        <item>Gruvbox Dark</item>
+    </string-array>
+    <string-array name="cursor_names">
+        <item>Block</item>
+        <item>Underline</item>
+        <item>Bar</item>
+    </string-array>
+    <string-array name="extra_keys_shown_names">
+        <item>With the soft keyboard</item>
+        <item>Always</item>
+        <item>Never</item>
+    </string-array>
+    <string-array name="back_key_names">
+        <item>Esc to the terminal</item>
+        <item>Close the window</item>
+    </string-array>
+    <string-array name="bell_names">
+        <item>None</item>
+        <item>Vibrate</item>
+        <item>Beep</item>
+    </string-array>
+</resources>

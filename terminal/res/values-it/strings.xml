@@ -67,4 +67,27 @@
     <string name="loading_images">Recupero delle distribuzioni…</string>
     <string name="tab_containers">Container</string>
     <string name="shortcut_new_session">Nuova sessione su <xliff:g id="name">%1$s</xliff:g></string>
+    <string name="settings_terminal">Impostazioni del terminale</string>
+    <string name="pref_appearance">Aspetto</string>
+    <string name="pref_font_size">Dimensione del carattere</string>
+    <string name="pref_font">Carattere</string>
+    <string name="pref_theme">Colori</string>
+    <string name="pref_cursor_style">Cursore</string>
+    <string name="pref_cursor_blink">Cursore lampeggiante</string>
+    <string name="pref_keyboard">Tastiera</string>
+    <string name="pref_extra_keys">Tasti extra</string>
+    <string name="pref_extra_keys_help">Separati da spazi: ESC TAB CTRL ALT LEFT DOWN UP RIGHT HOME END PGUP PGDN INS DEL F1…F12, o un carattere qualsiasi.</string>
+    <string name="pref_extra_keys_shown">Mostra i tasti extra</string>
+    <string name="pref_back_key">Indietro</string>
+    <string name="pref_sessions">Sessioni</string>
+    <string name="pref_user">Utente</string>
+    <string name="pref_user_help">L\'utente delle sessioni, e quello con cui vengono preparati i nuovi container.</string>
+    <string name="pref_scrollback">Righe di cronologia</string>
+    <string name="pref_close_ends_sessions">Chiudere una finestra chiude le sue sessioni</string>
+    <string name="pref_close_ends_sessions_off">Le sue schede passano alla finestra principale</string>
+    <string name="pref_close_ends_sessions_on">Le sue schede vengono chiuse</string>
+    <string name="pref_behavior">Comportamento</string>
+    <string name="pref_bell">Campanello</string>
+    <string name="pref_keep_screen_on">Mantieni lo schermo acceso</string>
+    <string name="pref_keep_screen_on_summary">Mentre un terminale è in vista</string>
 </resources>

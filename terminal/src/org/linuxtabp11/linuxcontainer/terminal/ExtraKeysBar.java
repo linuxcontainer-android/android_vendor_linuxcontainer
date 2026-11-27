@@ -25,6 +25,7 @@ import com.termux.view.TerminalView;
 final class ExtraKeysBar extends HorizontalScrollView {
 
     private final TerminalView mTerminalView;
+    private final LinearLayout mRow;
     private TextView mCtrl;
     private TextView mAlt;
     private boolean mCtrlOn;
@@ -44,30 +45,75 @@ final class ExtraKeysBar extends HorizontalScrollView {
         mActiveColor = MaterialColors.getColor(context,
                 R.attr.colorPrimary, Color.CYAN);
 
-        LinearLayout row = new LinearLayout(context);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        addView(row);
+        mRow = new LinearLayout(context);
+        mRow.setOrientation(LinearLayout.HORIZONTAL);
+        addView(mRow);
+        setKeys(java.util.Arrays.asList(TerminalSettings.DEFAULT_EXTRA_KEYS.split(" ")));
+    }
 
-        addKey(row, "ESC", KeyEvent.KEYCODE_ESCAPE);
-        addKey(row, "TAB", KeyEvent.KEYCODE_TAB);
-        mCtrl = addToggle(row, "CTRL", () -> {
-            mCtrlOn = !mCtrlOn;
-            update();
-        });
-        mAlt = addToggle(row, "ALT", () -> {
-            mAltOn = !mAltOn;
-            update();
-        });
-        addKey(row, "←", KeyEvent.KEYCODE_DPAD_LEFT);
-        addKey(row, "↓", KeyEvent.KEYCODE_DPAD_DOWN);
-        addKey(row, "↑", KeyEvent.KEYCODE_DPAD_UP);
-        addKey(row, "→", KeyEvent.KEYCODE_DPAD_RIGHT);
-        addKey(row, "HOME", KeyEvent.KEYCODE_MOVE_HOME);
-        addKey(row, "END", KeyEvent.KEYCODE_MOVE_END);
-        addKey(row, "PGUP", KeyEvent.KEYCODE_PAGE_UP);
-        addKey(row, "PGDN", KeyEvent.KEYCODE_PAGE_DOWN);
-        for (String s : new String[] {"-", "/", "|", "~", "*", "&", "$"}) {
-            addText(row, s);
+    /*
+     * The keys, by name (ESC, TAB, CTRL, ALT, arrows, HOME, END, PGUP, PGDN,
+     * INS, DEL, F1-F12) or as the character they type
+     */
+    void setKeys(java.util.List<String> keys) {
+        mRow.removeAllViews();
+        mCtrl = null;
+        mAlt = null;
+        mCtrlOn = false;
+        mAltOn = false;
+        for (String k : keys) {
+            String key = k.toUpperCase(java.util.Locale.ROOT);
+            switch (key) {
+                case "CTRL":
+                    mCtrl = addToggle(mRow, "CTRL", () -> {
+                        mCtrlOn = !mCtrlOn;
+                        update();
+                    });
+                    continue;
+                case "ALT":
+                    mAlt = addToggle(mRow, "ALT", () -> {
+                        mAltOn = !mAltOn;
+                        update();
+                    });
+                    continue;
+                default:
+                    break;
+            }
+            int code = keyCode(key);
+            if (code != KeyEvent.KEYCODE_UNKNOWN) addKey(mRow, label(key), code);
+            else addText(mRow, k);
+        }
+    }
+
+    private static int keyCode(String key) {
+        switch (key) {
+            case "ESC": return KeyEvent.KEYCODE_ESCAPE;
+            case "TAB": return KeyEvent.KEYCODE_TAB;
+            case "LEFT": return KeyEvent.KEYCODE_DPAD_LEFT;
+            case "DOWN": return KeyEvent.KEYCODE_DPAD_DOWN;
+            case "UP": return KeyEvent.KEYCODE_DPAD_UP;
+            case "RIGHT": return KeyEvent.KEYCODE_DPAD_RIGHT;
+            case "HOME": return KeyEvent.KEYCODE_MOVE_HOME;
+            case "END": return KeyEvent.KEYCODE_MOVE_END;
+            case "PGUP": return KeyEvent.KEYCODE_PAGE_UP;
+            case "PGDN": return KeyEvent.KEYCODE_PAGE_DOWN;
+            case "INS": return KeyEvent.KEYCODE_INSERT;
+            case "DEL": return KeyEvent.KEYCODE_FORWARD_DEL;
+            default:
+                if (key.matches("F([1-9]|1[0-2])")) {
+                    return KeyEvent.KEYCODE_F1 + Integer.parseInt(key.substring(1)) - 1;
+                }
+                return KeyEvent.KEYCODE_UNKNOWN;
+        }
+    }
+
+    private static String label(String key) {
+        switch (key) {
+            case "LEFT": return "←";
+            case "DOWN": return "↓";
+            case "UP": return "↑";
+            case "RIGHT": return "→";
+            default: return key;
         }
     }
 
@@ -92,8 +138,8 @@ final class ExtraKeysBar extends HorizontalScrollView {
     }
 
     private void update() {
-        mCtrl.setTextColor(mCtrlOn ? mActiveColor : mTextColor);
-        mAlt.setTextColor(mAltOn ? mActiveColor : mTextColor);
+        if (mCtrl != null) mCtrl.setTextColor(mCtrlOn ? mActiveColor : mTextColor);
+        if (mAlt != null) mAlt.setTextColor(mAltOn ? mActiveColor : mTextColor);
     }
 
     private TextView button(LinearLayout row, String label) {

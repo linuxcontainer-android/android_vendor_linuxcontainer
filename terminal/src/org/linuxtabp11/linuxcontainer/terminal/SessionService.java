@@ -44,8 +44,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class SessionService extends Service implements TerminalSessionClient {
     private static final String TAG = "LinuxTerminal";
     private static final String SERVICE = "linuxcontainer";
-    static final String USER = "user";
-    private static final int TRANSCRIPT_ROWS = 2000;
+
     private static final String CHANNEL = "sessions";
     private static final String CHANNEL_CREATED = "created";
     private static final String CHANNEL_CREATING = "creating";
@@ -256,7 +255,8 @@ public class SessionService extends Service implements TerminalSessionClient {
     private String setupCommand() {
         try (InputStream in = getResources().openRawResource(R.raw.setup)) {
             String script = new String(in.readAllBytes());
-            return "USER_NAME=" + USER + "\n" + script + "\nexec su -l \"$USER_NAME\"\n";
+            return "USER_NAME=" + new TerminalSettings(this).user() + "\n" + script
+                    + "\nexec su -l \"$USER_NAME\"\n";
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -329,12 +329,14 @@ public class SessionService extends Service implements TerminalSessionClient {
                     return;
                 }
                 if (service.getState(name) != ContainerState.RUNNING) service.start(name);
+                TerminalSettings settings = new TerminalSettings(this);
                 org.linuxtabp11.linuxcontainer.TerminalSession ts = service.openTerminal(
-                        name, user != null ? user : USER, command, 80, 24);
+                        name, user != null ? user : settings.user(), command, 80, 24);
+                int scrollback = settings.scrollback();
                 final String opened = name;
                 mMain.post(() -> {
                     TerminalSession s = new TerminalSession(
-                            new ContainerPty(ts.pty), TRANSCRIPT_ROWS, this);
+                            new ContainerPty(ts.pty), scrollback, this);
                     s.mSessionName = opened;
                     mEntries.add(new Entry(s, opened, window));
                     opened(window);
@@ -488,6 +490,21 @@ public class SessionService extends Service implements TerminalSessionClient {
 
     @Override
     public void onBell(TerminalSession session) {
+        switch (new TerminalSettings(this).bell()) {
+            case "vibrate":
+                android.os.Vibrator v = getSystemService(android.os.Vibrator.class);
+                if (v != null) {
+                    v.vibrate(android.os.VibrationEffect.createPredefined(
+                            android.os.VibrationEffect.EFFECT_TICK));
+                }
+                break;
+            case "beep":
+                new android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 60)
+                        .startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120);
+                break;
+            default:
+                break;
+        }
     }
 
     @Override
@@ -501,7 +518,7 @@ public class SessionService extends Service implements TerminalSessionClient {
 
     @Override
     public Integer getTerminalCursorStyle() {
-        return TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE;
+        return new TerminalSettings(this).cursorStyle();
     }
 
     @Override

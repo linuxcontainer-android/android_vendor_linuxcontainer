@@ -56,7 +56,12 @@ public class TerminalActivity extends AppCompatActivity
     private static final int MIN_FONT_SP = 6;
     private static final int MAX_FONT_SP = 40;
     /* The tab in view is part of the terminal: the same black */
-    private static final int TERMINAL_COLOR = Color.BLACK;
+    private int mTerminalColor = Color.BLACK;
+    private FrameLayout mScreen;
+    private boolean mImeVisible;
+    private TerminalSettings mSettings;
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener mSettingsListener =
+            (prefs, key) -> applySettings();
 
     private TerminalView mTerminalView;
     private TextView mMessage;
@@ -139,10 +144,13 @@ public class TerminalActivity extends AppCompatActivity
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         barButton(bar, R.drawable.ic_add, R.string.new_tab, v -> newTab());
         barButton(bar, R.drawable.ic_new_window, R.string.new_window, v -> newWindow());
+        barButton(bar, R.drawable.ic_settings, R.string.settings_terminal, v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
         root.addView(bar);
 
         FrameLayout screen = new FrameLayout(this);
-        screen.setBackgroundColor(TERMINAL_COLOR);
+        mScreen = screen;
+        screen.setBackgroundColor(mTerminalColor);
         root.addView(screen, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         mTerminalView = new TerminalView(this, null);
@@ -185,11 +193,14 @@ public class TerminalActivity extends AppCompatActivity
                     WindowInsets.Type.systemBars() | WindowInsets.Type.ime()
                             | WindowInsets.Type.displayCutout());
             v.setPadding(i.left, i.top, i.right, i.bottom);
-            mExtraKeys.setVisibility(insets.isVisible(WindowInsets.Type.ime())
-                    && !mShowingContainers ? View.VISIBLE : View.GONE);
+            mImeVisible = insets.isVisible(WindowInsets.Type.ime());
+            updateExtraKeys();
             return WindowInsets.CONSUMED;
         });
         setContentView(root);
+        mSettings = new TerminalSettings(this);
+        mSettings.prefs().registerOnSharedPreferenceChangeListener(mSettingsListener);
+        applySettings();
         mTerminalView.requestFocus();
 
         handleIntent(getIntent());
@@ -204,7 +215,8 @@ public class TerminalActivity extends AppCompatActivity
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (!mShowingContainers && mCurrent != null && mCurrent.isRunning()) {
+                if (mSettings.backIsEscape() && !mShowingContainers && mCurrent != null
+                        && mCurrent.isRunning()) {
                     mCurrent.writeCodePoint(false, 27);
                     return;
                 }
@@ -252,13 +264,53 @@ public class TerminalActivity extends AppCompatActivity
         if (mShowingContainers) mPanel.refresh();
     }
 
+    /* The settings, as they are now: at start, and whenever they change */
+    private void applySettings() {
+        mFontSp = mSettings.fontSizeSp();
+        setFontSize();
+        mTerminalView.setTypeface(mSettings.typeface());
+        mTerminalColor = mSettings.applyTheme();
+        mScreen.setBackgroundColor(mTerminalColor);
+        if (mService != null) {
+            for (TerminalSession s : mService.sessionsOf(mWindow)) {
+                if (s.getEmulator() == null) continue;
+                s.getEmulator().mColors.reset();
+                s.getEmulator().setCursorStyle();
+            }
+        }
+        mTerminalView.setTerminalCursorBlinkerRate(mSettings.cursorBlink() ? 600 : 0);
+        mTerminalView.setTerminalCursorBlinkerState(mSettings.cursorBlink(), true);
+        mExtraKeys.setKeys(mSettings.extraKeys());
+        updateExtraKeys();
+        if (mSettings.keepScreenOn()) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        mTerminalView.invalidate();
+        refreshTabs();
+    }
+
+    /* With the soft keyboard, always or never; never on the containers tab */
+    private void updateExtraKeys() {
+        String shown = mSettings != null ? mSettings.extraKeysShown() : "keyboard";
+        boolean visible = !mShowingContainers && ("always".equals(shown)
+                || ("keyboard".equals(shown) && mImeVisible));
+        mExtraKeys.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
     @Override
     protected void onDestroy() {
+        mSettings.prefs().unregisterOnSharedPreferenceChangeListener(mSettingsListener);
         mPanel.destroy();
         if (mService != null) {
             mService.removeListener(this);
-            /* Closed for good: its tabs go to the main window */
-            if (isFinishing()) mService.windowClosed(mWindow);
+            /* Closed for good: its tabs go to the main window, or end (a setting) */
+            if (isFinishing() && mSettings.closeEndsSessions()) {
+                for (TerminalSession s : mService.sessionsOf(mWindow)) mService.closeSession(s);
+            } else if (isFinishing()) {
+                mService.windowClosed(mWindow);
+            }
         }
         unbindService(mConnection);
         super.onDestroy();
@@ -281,7 +333,7 @@ public class TerminalActivity extends AppCompatActivity
         mShowingContainers = true;
         mMessage.setVisibility(View.GONE);
         mTerminalView.setVisibility(View.GONE);
-        mExtraKeys.setVisibility(View.GONE);
+        updateExtraKeys();
         mPanel.view().setVisibility(View.VISIBLE);
         getSystemService(InputMethodManager.class)
                 .hideSoftInputFromWindow(mTerminalView.getWindowToken(), 0);
@@ -303,6 +355,7 @@ public class TerminalActivity extends AppCompatActivity
         mShowingContainers = false;
         mPanel.view().setVisibility(View.GONE);
         mTerminalView.setVisibility(View.VISIBLE);
+        updateExtraKeys();
         mMessage.setVisibility(View.GONE);
         mTerminalView.attachSession(session);
         mTerminalView.requestFocus();
@@ -356,7 +409,7 @@ public class TerminalActivity extends AppCompatActivity
         GradientDrawable shape = new GradientDrawable();
         float r = dp(12);
         shape.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
-        shape.setColor(selected ? (mShowingContainers ? color(R.attr.colorSurface) : TERMINAL_COLOR)
+        shape.setColor(selected ? (mShowingContainers ? color(R.attr.colorSurface) : mTerminalColor)
                 : color(R.attr.colorSurfaceContainerHighest));
         tab.setBackground(shape);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -375,7 +428,7 @@ public class TerminalActivity extends AppCompatActivity
         GradientDrawable shape = new GradientDrawable();
         float r = dp(12);
         shape.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
-        shape.setColor(selected ? TERMINAL_COLOR
+        shape.setColor(selected ? mTerminalColor
                 : color(R.attr.colorSurfaceContainerHighest));
         tab.setBackground(shape);
         tab.setPadding(dp(16), 0, dp(4), 0);

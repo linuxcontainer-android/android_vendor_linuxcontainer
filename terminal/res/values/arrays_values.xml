@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string-array name="font_values" translatable="false">
+        <item>monospace</item>
+        <item>cutive</item>
+    </string-array>
+    <string-array name="theme_values" translatable="false">
+        <item>default</item>
+        <item>light</item>
+        <item>solarized_dark</item>
+        <item>solarized_light</item>
+        <item>dracula</item>
+        <item>gruvbox_dark</item>
+    </string-array>
+    <string-array name="cursor_values" translatable="false">
+        <item>block</item>
+        <item>underline</item>
+        <item>bar</item>
+    </string-array>
+    <string-array name="extra_keys_shown_values" translatable="false">
+        <item>keyboard</item>
+        <item>always</item>
+        <item>never</item>
+    </string-array>
+    <string-array name="back_key_values" translatable="false">
+        <item>escape</item>
+        <item>close</item>
+    </string-array>
+    <string-array name="scrollback_values" translatable="false">
+        <item>1000</item>
+        <item>2000</item>
+        <item>5000</item>
+        <item>10000</item>
+        <item>50000</item>
+    </string-array>
+    <string-array name="bell_values" translatable="false">
+        <item>none</item>
+        <item>vibrate</item>
+        <item>beep</item>
+    </string-array>
+</resources>

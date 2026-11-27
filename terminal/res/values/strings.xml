@@ -67,4 +67,27 @@
     <string name="loading_images">Getting the distributions…</string>
     <string name="tab_containers">Containers</string>
     <string name="shortcut_new_session">New session on <xliff:g id="name">%1$s</xliff:g></string>
+    <string name="settings_terminal">Terminal settings</string>
+    <string name="pref_appearance">Appearance</string>
+    <string name="pref_font_size">Font size</string>
+    <string name="pref_font">Font</string>
+    <string name="pref_theme">Colors</string>
+    <string name="pref_cursor_style">Cursor</string>
+    <string name="pref_cursor_blink">Blinking cursor</string>
+    <string name="pref_keyboard">Keyboard</string>
+    <string name="pref_extra_keys">Extra keys</string>
+    <string name="pref_extra_keys_help">Separated by spaces: ESC TAB CTRL ALT LEFT DOWN UP RIGHT HOME END PGUP PGDN INS DEL F1…F12, or any character.</string>
+    <string name="pref_extra_keys_shown">Show the extra keys</string>
+    <string name="pref_back_key">Back</string>
+    <string name="pref_sessions">Sessions</string>
+    <string name="pref_user">User</string>
+    <string name="pref_user_help">The user of the sessions, and the one new containers are set up with.</string>
+    <string name="pref_scrollback">Lines of history</string>
+    <string name="pref_close_ends_sessions">Closing a window ends its sessions</string>
+    <string name="pref_close_ends_sessions_off">Its tabs move to the main window</string>
+    <string name="pref_close_ends_sessions_on">Its tabs are closed</string>
+    <string name="pref_behavior">Behavior</string>
+    <string name="pref_bell">Bell</string>
+    <string name="pref_keep_screen_on">Keep the screen on</string>
+    <string name="pref_keep_screen_on_summary">While a terminal is in view</string>
 </resources>

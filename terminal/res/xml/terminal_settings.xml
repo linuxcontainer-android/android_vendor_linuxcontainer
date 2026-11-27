@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/pref_appearance">
+        <SeekBarPreference
+            android:key="font_size"
+            android:title="@string/pref_font_size"
+            android:defaultValue="14"
+            android:max="32"
+            app:min="8"
+            app:showSeekBarValue="true" />
+        <ListPreference
+            android:key="font"
+            android:title="@string/pref_font"
+            android:defaultValue="monospace"
+            android:entries="@array/font_names"
+            android:entryValues="@array/font_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            android:key="theme"
+            android:title="@string/pref_theme"
+            android:defaultValue="default"
+            android:entries="@array/theme_names"
+            android:entryValues="@array/theme_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            android:key="cursor_style"
+            android:title="@string/pref_cursor_style"
+            android:defaultValue="block"
+            android:entries="@array/cursor_names"
+            android:entryValues="@array/cursor_values"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            android:key="cursor_blink"
+            android:title="@string/pref_cursor_blink"
+            android:defaultValue="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/pref_keyboard">
+        <EditTextPreference
+            android:key="extra_keys"
+            android:title="@string/pref_extra_keys"
+            android:dialogMessage="@string/pref_extra_keys_help"
+            android:defaultValue="ESC TAB CTRL ALT LEFT DOWN UP RIGHT HOME END PGUP PGDN - / | ~ * &amp; $" />
+        <ListPreference
+            android:key="extra_keys_shown"
+            android:title="@string/pref_extra_keys_shown"
+            android:defaultValue="keyboard"
+            android:entries="@array/extra_keys_shown_names"
+            android:entryValues="@array/extra_keys_shown_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            android:key="back_key"
+            android:title="@string/pref_back_key"
+            android:defaultValue="escape"
+            android:entries="@array/back_key_names"
+            android:entryValues="@array/back_key_values"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/pref_sessions">
+        <EditTextPreference
+            android:key="user"
+            android:title="@string/pref_user"
+            android:dialogMessage="@string/pref_user_help"
+            android:defaultValue="user" />
+        <ListPreference
+            android:key="scrollback"
+            android:title="@string/pref_scrollback"
+            android:defaultValue="2000"
+            android:entries="@array/scrollback_values"
+            android:entryValues="@array/scrollback_values"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            android:key="close_ends_sessions"
+            android:title="@string/pref_close_ends_sessions"
+            android:summaryOff="@string/pref_close_ends_sessions_off"
+            android:summaryOn="@string/pref_close_ends_sessions_on"
+            android:defaultValue="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/pref_behavior">
+        <ListPreference
+            android:key="bell"
+            android:title="@string/pref_bell"
+            android:defaultValue="vibrate"
+            android:entries="@array/bell_names"
+            android:entryValues="@array/bell_values"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            android:key="keep_screen_on"
+            android:title="@string/pref_keep_screen_on"
+            android:summary="@string/pref_keep_screen_on_summary"
+            android:defaultValue="false" />
+    </PreferenceCategory>
+</PreferenceScreen>

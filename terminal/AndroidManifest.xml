@@ -39,6 +39,12 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_terminal"
+            android:theme="@style/Theme.LinuxTerminal.Terminal" />
+
         <!-- The files of the containers, in Files -->
         <provider
             android:name=".ContainerDocumentsProvider"
