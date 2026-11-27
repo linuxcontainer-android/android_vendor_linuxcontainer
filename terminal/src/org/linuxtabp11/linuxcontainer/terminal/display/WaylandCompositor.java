@@ -37,6 +37,7 @@ public final class WaylandCompositor {
         int width, height;  // logical, as first mapped
         String title = "";
         String appId = "";
+        android.graphics.Bitmap icon;
         WaylandWindowActivity activity;
         boolean closing;  // the user closed its window: the program may stay
 
@@ -49,6 +50,9 @@ public final class WaylandCompositor {
     private static final Handler sMain = new Handler(Looper.getMainLooper());
     private static final Map<Long, Toplevel> sToplevels = new HashMap<>();
     private static Context sContext;
+    private static final AppIcons sIcons = new AppIcons();
+    private static final java.util.concurrent.ExecutorService sIconLoader =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private WaylandCompositor() {
     }
@@ -70,6 +74,26 @@ public final class WaylandCompositor {
     }
 
     /* The window of a toplevel: the size of its first buffer, centered */
+    /* The icon of the program (its desktop entry in the container), for its window */
+    private static void loadIcon(Toplevel t) {
+        if (sContext == null || t.container.isEmpty() || t.appId.isEmpty()) return;
+        String container = t.container, appId = t.appId;
+        String user = new org.linuxtabp11.linuxcontainer.terminal.TerminalSettings(sContext).user();
+        sIconLoader.execute(() -> {
+            android.os.IBinder binder = android.os.ServiceManager.checkService("linuxcontainer");
+            if (binder == null) return;
+            android.graphics.Bitmap icon = sIcons.icon(
+                    org.linuxtabp11.linuxcontainer.ILinuxContainerService.Stub.asInterface(binder),
+                    container, user, appId);
+            if (icon == null) return;
+            sMain.post(() -> {
+                if (!appId.equals(t.appId)) return;
+                t.icon = icon;
+                if (t.activity != null) t.activity.updateTitle();
+            });
+        });
+    }
+
     static void openWindow(Toplevel t) {
         if (sContext == null) return;
         DisplayMetrics m = sContext.getResources().getDisplayMetrics();
@@ -121,8 +145,11 @@ public final class WaylandCompositor {
             if (old != null) {
                 t.title = old.title;
                 t.appId = old.appId;
+                t.icon = old.icon;
             }
             Log.i(TAG, container + ": window " + id + " " + width + "x" + height);
+            /* The title may come before: the container is known only now */
+            if (t.icon == null) loadIcon(t);
             openWindow(t);
         });
     }
@@ -135,8 +162,10 @@ public final class WaylandCompositor {
                 sToplevels.put(id, t);
             }
             t.title = title;
+            boolean newApp = !appId.equals(t.appId);
             t.appId = appId;
             if (t.activity != null) t.activity.updateTitle();
+            if (newApp) loadIcon(t);
         });
     }
 

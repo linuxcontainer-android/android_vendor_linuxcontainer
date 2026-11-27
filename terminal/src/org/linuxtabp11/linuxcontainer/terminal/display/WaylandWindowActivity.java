@@ -79,9 +79,14 @@ public class WaylandWindowActivity extends Activity {
         if (title.isEmpty()) title = mToplevel.container;
         setTitle(title);
         /* The caption takes the color of the frame */
-        setTaskDescription(new ActivityManager.TaskDescription.Builder().setLabel(title)
-                .setPrimaryColor(mFrameColor).setBackgroundColor(mFrameColor)
-                .setStatusBarColor(mFrameColor).build());
+        ActivityManager.TaskDescription.Builder description =
+                new ActivityManager.TaskDescription.Builder().setLabel(title)
+                        .setPrimaryColor(mFrameColor).setBackgroundColor(mFrameColor)
+                        .setStatusBarColor(mFrameColor);
+        if (mToplevel.icon != null) {
+            description.setIcon(android.graphics.drawable.Icon.createWithBitmap(mToplevel.icon));
+        }
+        setTaskDescription(description.build());
     }
 
     void closedByProgram() {

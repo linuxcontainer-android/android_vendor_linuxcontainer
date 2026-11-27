@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Properties;
 
 /** The settings of the Terminal (SettingsActivity edits them), with their defaults. */
-final class TerminalSettings {
+public final class TerminalSettings {
     static final String FONT_SIZE = "font_size";
     static final String FONT = "font";
     static final String THEME = "theme";
@@ -55,7 +55,7 @@ final class TerminalSettings {
 
     private final SharedPreferences mPrefs;
 
-    TerminalSettings(Context context) {
+    public TerminalSettings(Context context) {
         mPrefs = PreferenceManager.getDefaultSharedPreferences(context);
     }
 
@@ -125,7 +125,7 @@ final class TerminalSettings {
         return "escape".equals(mPrefs.getString(BACK_KEY, "escape"));
     }
 
-    String user() {
+    public String user() {
         String u = mPrefs.getString(USER, "user").trim();
         return u.matches("[a-z_][a-z0-9_.-]{0,31}") ? u : "user";
     }

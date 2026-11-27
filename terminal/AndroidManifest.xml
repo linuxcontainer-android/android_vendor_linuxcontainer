@@ -73,7 +73,12 @@
             android:taskAffinity=""
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
-            android:theme="@style/Theme.LinuxTerminal.Wayland" />
+            android:theme="@style/Theme.LinuxTerminal.Wayland">
+            <!-- The caption shows the program's title and icon (WM Shell of the device) -->
+            <meta-data
+                android:name="org.linuxtabp11.window.CAPTION_FROM_TASK_DESCRIPTION"
+                android:value="true" />
+        </activity>
 
         <!-- Keeps the sessions while they run, whatever happens to the windows -->
         <service
