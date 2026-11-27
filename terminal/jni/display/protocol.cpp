@@ -756,8 +756,8 @@ void GetXdgOutput(wl_client* c, wl_resource* r, uint32_t id, wl_resource* output
             wl_resource_create(c, &zxdg_output_v1_interface, wl_resource_get_version(r), id);
     if (!res) return wl_client_post_no_memory(c);
     wl_resource_set_implementation(res, &kXdgOutput, nullptr, nullptr);
-    int32_t w = static_cast<int32_t>(std::lround(2000 / d->density()));
-    int32_t h = static_cast<int32_t>(std::lround(1200 / d->density()));
+    int32_t w = static_cast<int32_t>(std::lround(d->output().width / d->density()));
+    int32_t h = static_cast<int32_t>(std::lround(d->output().height / d->density()));
     zxdg_output_v1_send_logical_position(res, 0, 0);
     zxdg_output_v1_send_logical_size(res, w, h);
     if (wl_resource_get_version(res) >= ZXDG_OUTPUT_V1_NAME_SINCE_VERSION) {

@@ -35,7 +35,7 @@ public class DisplayService extends Service {
     private final Set<String> mDisplays = new HashSet<>();
     private ILinuxContainerService mService;
     private byte[] mKeymap;
-    private float mDensity;
+    private final WaylandCompositor.Screen mScreen = new WaylandCompositor.Screen();
 
     private final ILinuxContainerCallback mCallback = new ILinuxContainerCallback.Stub() {
         @Override
@@ -52,7 +52,20 @@ public class DisplayService extends Service {
     public void onCreate() {
         super.onCreate();
         WaylandCompositor.init(this);
-        mDensity = getResources().getDisplayMetrics().density;
+        /* The screen as Android has it: size, physical size, refresh, maker */
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        android.graphics.Rect bounds = getSystemService(android.view.WindowManager.class)
+                .getMaximumWindowMetrics().getBounds();
+        android.view.Display display = getSystemService(android.hardware.display.DisplayManager.class)
+                .getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        mScreen.density = m.density;
+        mScreen.width = bounds.width();
+        mScreen.height = bounds.height();
+        mScreen.mmWidth = Math.round(bounds.width() / m.xdpi * 25.4f);
+        mScreen.mmHeight = Math.round(bounds.height() / m.ydpi * 25.4f);
+        mScreen.refreshMilliHz = Math.round((display != null ? display.getRefreshRate() : 60f) * 1000);
+        mScreen.make = android.os.Build.MANUFACTURER;
+        mScreen.model = android.os.Build.MODEL;
         try (InputStream in = getResources().openRawResource(R.raw.keymap_us)) {
             mKeymap = in.readAllBytes();
         } catch (IOException e) {
@@ -82,7 +95,7 @@ public class DisplayService extends Service {
             if (mDisplays.contains(name) || mService == null) return;
             try {
                 ParcelFileDescriptor fd = mService.openDisplay(name);
-                if (WaylandCompositor.addDisplay(name, fd.detachFd(), mKeymap, mDensity)) {
+                if (WaylandCompositor.addDisplay(name, fd.detachFd(), mKeymap, mScreen)) {
                     mDisplays.add(name);
                     Log.i(TAG, name + ": display on");
                 }

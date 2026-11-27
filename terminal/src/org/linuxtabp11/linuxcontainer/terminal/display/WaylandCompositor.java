@@ -61,8 +61,16 @@ public final class WaylandCompositor {
         sContext = context.getApplicationContext();
     }
 
-    static boolean addDisplay(String container, int fd, byte[] keymap, float density) {
-        return nativeAddDisplay(container, fd, keymap, density);
+    /** The screen of the device, for the programs (wl_output). */
+    static final class Screen {
+        int width, height, mmWidth, mmHeight, refreshMilliHz;
+        float density;
+        String make, model;
+    }
+
+    static boolean addDisplay(String container, int fd, byte[] keymap, Screen s) {
+        return nativeAddDisplay(container, fd, keymap, s.density, s.width, s.height, s.mmWidth,
+                s.mmHeight, s.refreshMilliHz, s.make, s.model);
     }
 
     static void removeDisplay(String container) {
@@ -184,7 +192,9 @@ public final class WaylandCompositor {
         });
     }
 
-    static native boolean nativeAddDisplay(String container, int fd, byte[] keymap, float density);
+    static native boolean nativeAddDisplay(String container, int fd, byte[] keymap, float density,
+            int width, int height, int mmWidth, int mmHeight, int refreshMilliHz, String make,
+            String model);
 
     static native void nativeRemoveDisplay(String container);
 

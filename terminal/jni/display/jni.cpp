@@ -81,8 +81,25 @@ void PostTo(jlong id, std::function<void(Display*)> fn) {
     if (d) d->Post([d, fn] { fn(d); });
 }
 
+std::string Utf(JNIEnv* env, jstring s) {
+    if (!s) return "";
+    const char* c = env->GetStringUTFChars(s, nullptr);
+    std::string out(c);
+    env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
 jboolean AddDisplay(JNIEnv* env, jclass, jstring jcontainer, jint fd, jbyteArray jkeymap,
-                    jfloat density) {
+                    jfloat density, jint width, jint height, jint mm_width, jint mm_height,
+                    jint refresh_mhz, jstring make, jstring model) {
+    OutputInfo output;
+    output.width = width;
+    output.height = height;
+    output.mm_width = mm_width;
+    output.mm_height = mm_height;
+    output.refresh_mhz = refresh_mhz;
+    output.make = Utf(env, make);
+    output.model = Utf(env, model);
     const char* c = env->GetStringUTFChars(jcontainer, nullptr);
     std::string container(c);
     env->ReleaseStringUTFChars(jcontainer, c);
@@ -98,7 +115,7 @@ jboolean AddDisplay(JNIEnv* env, jclass, jstring jcontainer, jint fd, jbyteArray
         g_displays.erase(it);
     }
     old.reset();
-    auto d = std::make_unique<Display>(container, fd, &g_callbacks, keymap, density);
+    auto d = std::make_unique<Display>(container, fd, &g_callbacks, keymap, density, output);
     if (!d->ok()) return JNI_FALSE;
     g_displays[container] = std::move(d);
     return JNI_TRUE;
@@ -165,7 +182,8 @@ void Key(JNIEnv*, jclass, jlong id, jint code, jboolean down, jlong time) {
 }
 
 const JNINativeMethod kMethods[] = {
-    {"nativeAddDisplay", "(Ljava/lang/String;I[BF)Z", reinterpret_cast<void*>(AddDisplay)},
+    {"nativeAddDisplay", "(Ljava/lang/String;I[BFIIIIILjava/lang/String;Ljava/lang/String;)Z",
+     reinterpret_cast<void*>(AddDisplay)},
     {"nativeRemoveDisplay", "(Ljava/lang/String;)V", reinterpret_cast<void*>(RemoveDisplay)},
     {"nativeSetWindow", "(JLandroid/view/Surface;IIF)V", reinterpret_cast<void*>(SetWindow)},
     {"nativeFocus", "(JZ)V", reinterpret_cast<void*>(Focus)},

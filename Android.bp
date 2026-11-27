@@ -1,5 +1,5 @@
 // Linux Container Framework: Linux environments in containers for the apps,
-// in the spirit of AVF (see docs/container-framework.md in TabP11).
+// in the spirit of AVF (README.md).
 
 aidl_interface {
     name: "org.linuxtabp11.linuxcontainer",

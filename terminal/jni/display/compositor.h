@@ -197,10 +197,18 @@ struct Toplevel {
     int32_t configured_w = 0, configured_h = 0;
 };
 
+/* The screen of the device, as Android describes it */
+struct OutputInfo {
+    int32_t width = 0, height = 0;    // pixels
+    int32_t mm_width = 0, mm_height = 0;
+    int32_t refresh_mhz = 60000;
+    std::string make, model;
+};
+
 class Display {
   public:
     Display(const std::string& container, int listen_fd, Callbacks* callbacks,
-            std::shared_ptr<std::string> keymap, float density);
+            std::shared_ptr<std::string> keymap, float density, const OutputInfo& output);
     ~Display();
 
     bool ok() const { return display_ != nullptr; }
@@ -223,6 +231,7 @@ class Display {
     wl_display* display() { return display_; }
     Callbacks* callbacks() { return callbacks_; }
     float density() const { return density_; }
+    const OutputInfo& output() const { return output_; }
     uint32_t NextSerial() { return wl_display_next_serial(display_); }
     void SurfaceCommitted(Surface* s);
     void SurfaceDestroyed(Surface* s);
@@ -275,6 +284,7 @@ class Display {
     Callbacks* callbacks_;
     std::shared_ptr<std::string> keymap_;
     float density_;
+    OutputInfo output_;
     wl_display* display_ = nullptr;
     wl_event_loop* loop_ = nullptr;
     int task_fd_ = -1;

@@ -102,9 +102,9 @@ int32_t Surface::Height() const {
 }
 
 Display::Display(const std::string& container, int listen_fd, Callbacks* callbacks,
-                 std::shared_ptr<std::string> keymap, float density)
+                 std::shared_ptr<std::string> keymap, float density, const OutputInfo& output)
     : container_(container), callbacks_(callbacks), keymap_(std::move(keymap)),
-      density_(density) {
+      density_(density), output_(output) {
     if (!g_ahb_format) {
         AHardwareBuffer_Desc d = {};
         d.width = d.height = 64;
@@ -1200,10 +1200,12 @@ void Display::RemoveResource(wl_resource* r) {
 }
 
 void Display::SendOutput(wl_resource* r) {
-    /* The screen of the tablet, landscape: 2000x1200 at 240 dpi (one output) */
-    wl_output_send_geometry(r, 0, 0, 249, 155, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Lenovo",
-                            "Tab P11", WL_OUTPUT_TRANSFORM_NORMAL);
-    wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, 2000, 1200, 60000);
+    /* The screen of the device (one output), as Android describes it */
+    const OutputInfo& o = output_;
+    wl_output_send_geometry(r, 0, 0, o.mm_width, o.mm_height, WL_OUTPUT_SUBPIXEL_UNKNOWN,
+                            o.make.c_str(), o.model.c_str(), WL_OUTPUT_TRANSFORM_NORMAL);
+    wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, o.width, o.height,
+                        o.refresh_mhz);
     if (wl_resource_get_version(r) >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, 2);
     if (wl_resource_get_version(r) >= WL_OUTPUT_NAME_SINCE_VERSION) {
         wl_output_send_name(r, "Android");
