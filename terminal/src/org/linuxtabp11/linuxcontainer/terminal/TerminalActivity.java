@@ -113,9 +113,23 @@ public class TerminalActivity extends AppCompatActivity
         }
     };
 
+    private final ServiceConnection mDisplay = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder binder) {
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        /* The Wayland displays, while a window of the Terminal is open too */
+        bindService(new Intent(this,
+                org.linuxtabp11.linuxcontainer.terminal.display.DisplayService.class),
+                mDisplay, BIND_AUTO_CREATE | BIND_IMPORTANT);
         mWindow = savedInstanceState != null
                 ? savedInstanceState.getInt(EXTRA_WINDOW)
                 : getIntent().getIntExtra(EXTRA_WINDOW, SessionService.MAIN_WINDOW);
@@ -313,6 +327,7 @@ public class TerminalActivity extends AppCompatActivity
             }
         }
         unbindService(mConnection);
+        unbindService(mDisplay);
         super.onDestroy();
     }
 

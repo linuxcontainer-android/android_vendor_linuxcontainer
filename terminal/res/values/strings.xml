@@ -12,6 +12,10 @@
     <string name="close_tab">Close tab</string>
     <string name="exit">Exit</string>
     <string name="channel_sessions">Terminal sessions</string>
+    <plurals name="containers_running">
+        <item quantity="one"><xliff:g id="count">%d</xliff:g> Linux container running</item>
+        <item quantity="other"><xliff:g id="count">%d</xliff:g> Linux containers running</item>
+    </plurals>
     <plurals name="sessions_running">
         <item quantity="one"><xliff:g id="count">%d</xliff:g> Linux terminal session</item>
         <item quantity="other"><xliff:g id="count">%d</xliff:g> Linux terminal sessions</item>

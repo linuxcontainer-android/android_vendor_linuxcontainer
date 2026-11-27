@@ -23,6 +23,7 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 
 import org.linuxtabp11.linuxcontainer.ContainerState;
+import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
 import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
 
 import java.io.IOException;
@@ -30,6 +31,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +45,80 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * closed go to the main one. Session events go to the windows.
  */
 public class SessionService extends Service implements TerminalSessionClient {
+    /* The Wayland displays of the containers live as long as the sessions */
+    private final android.content.ServiceConnection mDisplay = new android.content.ServiceConnection() {
+        @Override
+        public void onServiceConnected(android.content.ComponentName name, IBinder binder) {
+        }
+
+        @Override
+        public void onServiceDisconnected(android.content.ComponentName name) {
+        }
+    };
+
+    /*
+     * The running containers: the service stays in the foreground while any
+     * runs (their programs may open windows), not only while sessions do
+     */
+    private final Set<String> mRunning = new HashSet<>();
+    private ILinuxContainerService mStates;
+    private final ILinuxContainerCallback mStateCallback = new ILinuxContainerCallback.Stub() {
+        @Override
+        public void onStateChanged(String name, int state) {
+            mMain.post(() -> {
+                boolean changed = state == ContainerState.RUNNING ? mRunning.add(name)
+                        : mRunning.remove(name);
+                if (changed) updateForeground();
+            });
+        }
+
+        @Override
+        public void onSessionEnded(int sessionId, int status) {
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        bindService(new Intent(this, org.linuxtabp11.linuxcontainer.terminal.display.DisplayService.class),
+                mDisplay, BIND_AUTO_CREATE | BIND_IMPORTANT);
+        new Thread(() -> {
+            IBinder binder = ServiceManager.checkService(SERVICE);
+            if (binder == null) return;
+            ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
+            try {
+                service.registerCallback(mStateCallback);
+                Set<String> running = new HashSet<>();
+                for (String name : service.listContainers()) {
+                    if (service.getState(name) == ContainerState.RUNNING) running.add(name);
+                }
+                mMain.post(() -> {
+                    mStates = service;
+                    mRunning.addAll(running);
+                    updateForeground();
+                });
+            } catch (android.os.RemoteException e) {
+                Log.w(TAG, "container states", e);
+            }
+        }).start();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (mStates != null) {
+            ILinuxContainerService service = mStates;
+            new Thread(() -> {
+                try {
+                    service.unregisterCallback(mStateCallback);
+                } catch (android.os.RemoteException e) {
+                    // gone with it
+                }
+            }).start();
+        }
+        unbindService(mDisplay);
+        super.onDestroy();
+    }
+
     private static final String TAG = "LinuxTerminal";
     private static final String SERVICE = "linuxcontainer";
 
@@ -122,6 +199,20 @@ public class SessionService extends Service implements TerminalSessionClient {
             for (Entry e : new ArrayList<>(mEntries)) e.session.finishIfRunning();
             mEntries.clear();
             notifyChanged();
+            /* Exit: the containers go too, or the service would stay for them */
+            Set<String> running = new HashSet<>(mRunning);
+            ILinuxContainerService service = mStates;
+            if (service != null && !running.isEmpty()) {
+                new Thread(() -> {
+                    for (String name : running) {
+                        try {
+                            service.stop(name);
+                        } catch (android.os.RemoteException | RuntimeException e) {
+                            Log.w(TAG, "stop " + name, e);
+                        }
+                    }
+                }).start();
+            }
             updateForeground();
         }
         return START_NOT_STICKY;
@@ -394,7 +485,8 @@ public class SessionService extends Service implements TerminalSessionClient {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL_CREATING,
                 getString(R.string.channel_creating), NotificationManager.IMPORTANCE_LOW));
 
-        Notification sessions = mEntries.isEmpty() ? null : sessionsNotification();
+        Notification sessions = mEntries.isEmpty() && mRunning.isEmpty() ? null
+                : sessionsNotification();
         Map<Integer, Notification> creations = new LinkedHashMap<>();
         for (Creation c : mCreations.values()) creations.put(creationId(c.name), creationNotification(c));
 
@@ -433,7 +525,10 @@ public class SessionService extends Service implements TerminalSessionClient {
         int n = mEntries.size();
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(getResources().getQuantityString(R.plurals.sessions_running, n, n))
+                .setContentTitle(n > 0
+                        ? getResources().getQuantityString(R.plurals.sessions_running, n, n)
+                        : getResources().getQuantityString(R.plurals.containers_running,
+                                mRunning.size(), mRunning.size()))
                 .setContentIntent(open)
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)

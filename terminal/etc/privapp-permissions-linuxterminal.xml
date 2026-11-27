@@ -3,5 +3,6 @@
 <permissions>
     <privapp-permissions package="org.linuxtabp11.linuxcontainer.terminal">
         <permission name="org.linuxtabp11.permission.MANAGE_LINUX_CONTAINERS" />
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
     </privapp-permissions>
 </permissions>

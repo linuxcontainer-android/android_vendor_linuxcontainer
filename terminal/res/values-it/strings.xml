@@ -12,6 +12,10 @@
     <string name="close_tab">Chiudi scheda</string>
     <string name="exit">Esci</string>
     <string name="channel_sessions">Sessioni del terminale</string>
+    <plurals name="containers_running">
+        <item quantity="one"><xliff:g id="count">%d</xliff:g> container Linux acceso</item>
+        <item quantity="other"><xliff:g id="count">%d</xliff:g> container Linux accesi</item>
+    </plurals>
     <plurals name="sessions_running">
         <item quantity="one"><xliff:g id="count">%d</xliff:g> sessione di terminale Linux</item>
         <item quantity="other"><xliff:g id="count">%d</xliff:g> sessioni di terminale Linux</item>
