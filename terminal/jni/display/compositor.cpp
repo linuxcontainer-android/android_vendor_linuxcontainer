@@ -259,7 +259,143 @@ void Display::SurfaceCommitted(Surface* s) {
     Redraw(t);
 }
 
+/* The lock of the surface with the pointer, if any, active; any other not */
+void Display::UpdateLock() {
+    PointerLock* want = nullptr;
+    for (PointerLock* l : locks_) {
+        if (!l->dead && l->surface && l->surface == pointer_focus_) want = l;
+    }
+    if (want == active_lock_) return;
+    if (active_lock_) {
+        PointerLock* old = active_lock_;
+        active_lock_ = nullptr;
+        old->active = false;
+        SendUnlocked(old);
+        if (!old->persistent) old->dead = true;
+        if (Toplevel* t = RootToplevel(old->surface)) callbacks_->PointerCapture(t->id, false);
+    }
+    if (want) {
+        Toplevel* t = RootToplevel(want->surface);
+        if (!t) return;
+        active_lock_ = want;
+        ALOGI("pointer locked (window %lld)", static_cast<long long>(t->id));
+        want->active = true;
+        SendLocked(want);
+        callbacks_->PointerCapture(t->id, true);
+    }
+}
+
+void Display::LockRequested(PointerLock* l) {
+    locks_.push_back(l);
+    UpdateLock();
+}
+
+void Display::LockDestroyed(PointerLock* l) {
+    locks_.erase(std::remove(locks_.begin(), locks_.end(), l), locks_.end());
+    if (active_lock_ == l) {
+        active_lock_ = nullptr;
+        if (Toplevel* t = RootToplevel(l->surface)) callbacks_->PointerCapture(t->id, false);
+    }
+}
+
+void Display::Warp(Surface* s, double x, double y) {
+    if (!s || s != pointer_focus_ || active_lock_) return;
+    warp_x_ = x;
+    warp_y_ = y;
+    wl_client* c = wl_resource_get_client(s->resource);
+    for (wl_resource* p : pointers_) {
+        if (wl_resource_get_client(p) != c) continue;
+        wl_pointer_send_motion(p, NowMs(), wl_fixed_from_double(x), wl_fixed_from_double(y));
+        if (wl_resource_get_version(p) >= WL_POINTER_FRAME_SINCE_VERSION) wl_pointer_send_frame(p);
+    }
+    if (warp_mode_) return;
+    /* Two warps within half a second: mouse look */
+    uint32_t now = NowMs();
+    if (last_warp_ms_ && now - last_warp_ms_ < 500) {
+        Toplevel* t = RootToplevel(s);
+        if (!t) return;
+        warp_mode_ = true;
+        warp_surface_ = s;
+        ALOGI("warps: pointer captured (window %lld)", static_cast<long long>(t->id));
+        callbacks_->PointerCapture(t->id, true);
+    }
+    last_warp_ms_ = now;
+}
+
+void Display::CursorSet() {
+    last_warp_ms_ = 0;
+    if (!warp_mode_) return;
+    warp_mode_ = false;
+    if (Toplevel* t = RootToplevel(warp_surface_)) callbacks_->PointerCapture(t->id, false);
+    warp_surface_ = nullptr;
+}
+
+void Display::CaptureLost(int64_t id) {
+    if (warp_mode_) {
+        warp_mode_ = false;
+        warp_surface_ = nullptr;
+        last_warp_ms_ = 0;
+    }
+    if (!active_lock_) return;
+    Toplevel* t = RootToplevel(active_lock_->surface);
+    if (!t || t->id != id) return;
+    PointerLock* l = active_lock_;
+    active_lock_ = nullptr;
+    l->active = false;
+    SendUnlocked(l);
+    if (!l->persistent) l->dead = true;
+}
+
+void Display::Relative(int64_t id, float dx, float dy, int buttons, uint32_t time) {
+    Toplevel* t = FindToplevel(id);
+    Surface* s = pointer_focus_;
+    if (!t || !s) return;
+    wl_client* c = wl_resource_get_client(s->resource);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t usec = static_cast<uint64_t>(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+    for (wl_resource* r : relatives_) {
+        if (wl_resource_get_client(r) == c)
+            SendRelativeMotion(r, usec, dx / t->density, dy / t->density);
+    }
+    /* Mouse look by warps: the pointer moves from where it was warped to */
+    if (warp_mode_ && s == warp_surface_ && (dx != 0 || dy != 0)) {
+        warp_x_ = std::clamp(warp_x_ + dx / t->density, 0.0, std::max(0.0, s->Width() - 1.0));
+        warp_y_ = std::clamp(warp_y_ + dy / t->density, 0.0, std::max(0.0, s->Height() - 1.0));
+        for (wl_resource* p : pointers_) {
+            if (wl_resource_get_client(p) == c)
+                wl_pointer_send_motion(p, time, wl_fixed_from_double(warp_x_),
+                                       wl_fixed_from_double(warp_y_));
+        }
+    }
+    for (auto& [bit, code] : kButtons) {
+        bool was = buttons_ & bit, is = buttons & bit;
+        if (was == is) continue;
+        uint32_t serial = NextSerial();
+        for (wl_resource* p : pointers_) {
+            if (wl_resource_get_client(p) != c) continue;
+            wl_pointer_send_button(p, serial, time, code,
+                                   is ? WL_POINTER_BUTTON_STATE_PRESSED
+                                      : WL_POINTER_BUTTON_STATE_RELEASED);
+        }
+    }
+    buttons_ = buttons;
+    for (wl_resource* p : pointers_) {
+        if (wl_resource_get_client(p) == c &&
+            wl_resource_get_version(p) >= WL_POINTER_FRAME_SINCE_VERSION)
+            wl_pointer_send_frame(p);
+    }
+}
+
 void Display::SurfaceDestroyed(Surface* s) {
+    if (warp_surface_ == s) {
+        warp_surface_ = nullptr;
+        warp_mode_ = false;
+    }
+    for (PointerLock* l : locks_) {
+        if (l->surface == s) l->surface = nullptr;
+    }
+    if (active_lock_ && !active_lock_->surface) active_lock_ = nullptr;
     if (pointer_focus_ == s) pointer_focus_ = nullptr;
     if (keyboard_focus_ == s) keyboard_focus_ = nullptr;
     for (auto it = touch_focus_.begin(); it != touch_focus_.end();) {
@@ -758,6 +894,8 @@ void Display::PointerFocus(Surface* s, float sx, float sy, uint32_t time) {
                                   wl_fixed_from_double(sy));
         }
     }
+    prev_x_ = prev_y_ = -1;
+    UpdateLock();
 }
 
 void Display::KeyboardFocus(Surface* s) {
@@ -827,6 +965,8 @@ void Display::Pointer(int64_t id, int action, float x, float y, int buttons, flo
                       float hscroll, uint32_t time) {
     Toplevel* t = FindToplevel(id);
     if (!t) return;
+    /* Locked: the pointer stays with its surface (the capture ends the hover) */
+    if (active_lock_ && action == 4) return;
     float lx = (x - t->off_x) / t->density, ly = (y - t->off_y) / t->density;
     float sx = 0, sy = 0;
     /* Two fingers on the touchpad: scrolling (5, distances in pixels), its end (6) */
@@ -892,6 +1032,18 @@ void Display::Pointer(int64_t id, int action, float x, float y, int buttons, flo
         return;
     }
     wl_client* c = wl_resource_get_client(s->resource);
+    /* Relative motion too, for those who want it (from where it was) */
+    if (prev_x_ >= 0 && (lx != prev_x_ || ly != prev_y_)) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t usec = static_cast<uint64_t>(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+        for (wl_resource* r : relatives_) {
+            if (wl_resource_get_client(r) == c)
+                SendRelativeMotion(r, usec, lx - prev_x_, ly - prev_y_);
+        }
+    }
+    prev_x_ = lx;
+    prev_y_ = ly;
     for (wl_resource* p : pointers_) {
         if (wl_resource_get_client(p) != c) continue;
         wl_pointer_send_motion(p, time, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
@@ -1042,7 +1194,7 @@ void Display::AddKeyboard(wl_resource* r) {
 }
 
 void Display::RemoveResource(wl_resource* r) {
-    for (auto* v : {&pointers_, &keyboards_, &touches_, &outputs_}) {
+    for (auto* v : {&pointers_, &keyboards_, &touches_, &outputs_, &relatives_}) {
         v->erase(std::remove(v->begin(), v->end(), r), v->end());
     }
 }

@@ -169,6 +169,14 @@ public final class WaylandCompositor {
         });
     }
 
+    /* A program locks the pointer: its window captures it (deltas only) */
+    static void onPointerCapture(long id, boolean capture) {
+        sMain.post(() -> {
+            Toplevel t = sToplevels.get(id);
+            if (t != null && t.activity != null) t.activity.setPointerCaptured(capture);
+        });
+    }
+
     static void onToplevelUnmapped(long id) {
         sMain.post(() -> {
             Toplevel t = sToplevels.remove(id);
@@ -195,4 +203,8 @@ public final class WaylandCompositor {
     static native void nativeTouch(long id, int action, int pointer, float x, float y, long time);
 
     static native void nativeKey(long id, int code, boolean down, long time);
+
+    static native void nativeRelative(long id, float dx, float dy, int buttons, long time);
+
+    static native void nativeCaptureLost(long id);
 }

@@ -35,26 +35,29 @@ cc_library_shared {
 }
 
 // The Wayland compositor of the containers (the :display process)
-genrule {
+// Protocols newer than AOSP's: fractional scale, linux-dmabuf v4 (its
+// feedback tells Mesa which GPU to render on)
+gensrcs {
     name: "linuxdisplay_protocol_header",
-    srcs: ["jni/display/protocol/fractional-scale-v1.xml"],
+    srcs: ["jni/display/protocol/*.xml"],
     tools: ["wayland_scanner"],
     cmd: "$(location wayland_scanner) server-header < $(in) > $(out)",
-    out: ["fractional-scale-v1-server-protocol.h"],
+    output: "$(in:base)-server-protocol.h",
 }
 
-genrule {
+gensrcs {
     name: "linuxdisplay_protocol_code",
-    srcs: ["jni/display/protocol/fractional-scale-v1.xml"],
+    srcs: ["jni/display/protocol/*.xml"],
     tools: ["wayland_scanner"],
     cmd: "$(location wayland_scanner) private-code < $(in) > $(out)",
-    out: ["fractional-scale-v1-protocol.c"],
+    output: "$(in:base)-protocol.c",
 }
 
 cc_library_shared {
     name: "liblinuxdisplay_jni",
     srcs: [
         "jni/display/compositor.cpp",
+        "jni/display/constraints.cpp",
         "jni/display/dmabuf.cpp",
         "jni/display/jni.cpp",
         "jni/display/protocol.cpp",
@@ -64,12 +67,18 @@ cc_library_shared {
     header_libs: [
         "jni_headers",
         "libdrm_headers",
+        "libhardware_headers",
+        "libnativebase_headers",
+        "libsystem_headers",
     ],
     // The handle of minigbm, the gralloc of the device: dmabufs become its buffers
     include_dirs: ["external/minigbm/cros_gralloc"],
     shared_libs: [
+        "android.hardware.graphics.common-V7-ndk",
         "libandroid",
         "libcutils",
+        "libEGL",
+        "libGLESv2",
         "liblog",
         "libnativewindow",
     ],

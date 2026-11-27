@@ -162,3 +162,8 @@ allow hal_graphics_allocator_server linuxcontainer:fd use;
 allow linuxcontainer sysfs_gpu:dir search;
 allow linuxcontainer sysfs_gpu:file r_file_perms;
 allow linuxcontainer sysfs_gpu:lnk_file read;
+# ... with the metadata of each buffer in a memfd of the compositor (the
+# reserved region of the gralloc handle), which they map
+allow { surfaceflinger hal_graphics_composer_server hal_graphics_allocator_server } priv_app:memfd_file { read write getattr map };
+# SDL looks for joysticks through all of /sys/class/input: not for the containers
+dontaudit linuxcontainer sysfs_uhid:dir search;

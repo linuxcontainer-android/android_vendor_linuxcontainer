@@ -19,6 +19,7 @@
 #include "fractional-scale-v1-server-protocol.h"
 #include "viewporter-server-protocol.h"
 #include "xdg-decoration-unstable-v1-server-protocol.h"
+#include "xdg-output-unstable-v1-server-protocol.h"
 #include "xdg-shell-server-protocol.h"
 
 namespace lcfdisplay {
@@ -696,8 +697,12 @@ const struct xdg_wm_base_interface kWmBase = {DestroyResource, WmCreatePositione
 
 /* The seat */
 
-void PointerSetCursor(wl_client*, wl_resource*, uint32_t, wl_resource* surface, int32_t,
+void PointerSetCursor(wl_client*, wl_resource* r, uint32_t, wl_resource* surface, int32_t,
                       int32_t) {
+    /* A cursor (shown): the end of a mouse look by warps */
+    if (surface) {
+        if (Display* d = DisplayOf(r)) d->CursorSet();
+    }
     /* Android draws its own pointer: the cursor surface is not shown */
     if (surface) {
         Surface* s = Data<Surface>(surface);
@@ -740,6 +745,35 @@ const struct wl_seat_interface kSeat = {SeatGetPointer, SeatGetKeyboard, SeatGet
 /* The output */
 
 const struct wl_output_interface kOutput = {DestroyResource};
+
+/* xdg-output: the logical size of the screen (SDL scales with it) */
+
+const struct zxdg_output_v1_interface kXdgOutput = {DestroyResource};
+
+void GetXdgOutput(wl_client* c, wl_resource* r, uint32_t id, wl_resource* output) {
+    Display* d = DisplayOf(r);
+    wl_resource* res =
+            wl_resource_create(c, &zxdg_output_v1_interface, wl_resource_get_version(r), id);
+    if (!res) return wl_client_post_no_memory(c);
+    wl_resource_set_implementation(res, &kXdgOutput, nullptr, nullptr);
+    int32_t w = static_cast<int32_t>(std::lround(2000 / d->density()));
+    int32_t h = static_cast<int32_t>(std::lround(1200 / d->density()));
+    zxdg_output_v1_send_logical_position(res, 0, 0);
+    zxdg_output_v1_send_logical_size(res, w, h);
+    if (wl_resource_get_version(res) >= ZXDG_OUTPUT_V1_NAME_SINCE_VERSION) {
+        zxdg_output_v1_send_name(res, "Android");
+        zxdg_output_v1_send_description(res, "Android display");
+    }
+    /* From version 3 the output's done ends it */
+    if (wl_resource_get_version(res) >= 3) {
+        if (wl_resource_get_version(output) >= WL_OUTPUT_DONE_SINCE_VERSION)
+            wl_output_send_done(output);
+    } else {
+        zxdg_output_v1_send_done(res);
+    }
+}
+
+const struct zxdg_output_manager_v1_interface kXdgOutputManager = {DestroyResource, GetXdgOutput};
 
 /* Decorations: always the system's (the caption of the Android window) */
 
@@ -865,6 +899,7 @@ SIMPLE_BIND(BindDecoration, zxdg_decoration_manager_v1_interface, kDecorationMan
 SIMPLE_BIND(BindViewporter, wp_viewporter_interface, kViewporter)
 SIMPLE_BIND(BindFractional, wp_fractional_scale_manager_v1_interface, kFractionalManager)
 SIMPLE_BIND(BindDataDevice, wl_data_device_manager_interface, kDataDeviceManager)
+SIMPLE_BIND(BindXdgOutput, zxdg_output_manager_v1_interface, kXdgOutputManager)
 
 void BindSeat(wl_client* c, void* data, uint32_t version, uint32_t id) {
     wl_resource* res = wl_resource_create(c, &wl_seat_interface, version, id);
@@ -892,10 +927,12 @@ bool IsLiveFrame(wl_resource* r) {
 }
 
 void InitDmabuf(Display* d);  // dmabuf.cpp
+void InitConstraints(Display* d);  // constraints.cpp
 
 void InitGlobals(Display* d) {
     wl_display* w = d->display();
     InitDmabuf(d);
+    InitConstraints(d);
     wl_global_create(w, &wl_compositor_interface, 6, d, BindCompositor);
     wl_global_create(w, &wl_subcompositor_interface, 1, d, BindSubcompositor);
     wl_global_create(w, &xdg_wm_base_interface, xdg_wm_base_interface.version, d, BindWmBase);
@@ -905,6 +942,7 @@ void InitGlobals(Display* d) {
     wl_global_create(w, &wp_viewporter_interface, 1, d, BindViewporter);
     wl_global_create(w, &wp_fractional_scale_manager_v1_interface, 1, d, BindFractional);
     wl_global_create(w, &wl_data_device_manager_interface, 3, d, BindDataDevice);
+    wl_global_create(w, &zxdg_output_manager_v1_interface, 3, d, BindXdgOutput);
 }
 
 }  // namespace lcfdisplay

@@ -30,11 +30,13 @@ public class WaylandWindowActivity extends Activity {
     static final int MARGIN_DP = 4;
     /* Touch actions of nativeTouch */
     private static final int TOUCH_DOWN = 0, TOUCH_MOVE = 1, TOUCH_UP = 2, TOUCH_CANCEL = 3;
+    private static final int KEY_ESC = 1;  // evdev
 
     private long mId;
     private WaylandCompositor.Toplevel mToplevel;
     private boolean mClosedByProgram;
     private float mDensity;
+    private WaylandView mView;
     private int mFrameColor;
     private FrameLayout mRoot;
 
@@ -55,6 +57,7 @@ public class WaylandWindowActivity extends Activity {
         mRoot = root;
         root.setBackgroundColor(frame);
         WaylandView view = new WaylandView(this);
+        mView = view;
         root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         int margin = Math.round(MARGIN_DP * mDensity);
@@ -69,9 +72,13 @@ public class WaylandWindowActivity extends Activity {
         view.requestFocus();
         mFrameColor = frame;
         updateTitle();
-        /* Back is the program's (Esc on the keyboard is its own key) */
+        /* Back is Esc for the program (the gesture, or the key) */
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> { });
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                    long now = android.os.SystemClock.uptimeMillis();
+                    WaylandCompositor.nativeKey(mId, KEY_ESC, true, now);
+                    WaylandCompositor.nativeKey(mId, KEY_ESC, false, now);
+                });
     }
 
     void updateTitle() {
@@ -87,6 +94,11 @@ public class WaylandWindowActivity extends Activity {
             description.setIcon(android.graphics.drawable.Icon.createWithBitmap(mToplevel.icon));
         }
         setTaskDescription(description.build());
+    }
+
+    void setPointerCaptured(boolean capture) {
+        if (capture) mView.requestPointerCapture();
+        else mView.releasePointerCapture();
     }
 
     void closedByProgram() {
@@ -117,6 +129,9 @@ public class WaylandWindowActivity extends Activity {
     private final class WaylandView extends SurfaceView implements SurfaceHolder.Callback {
         private int mButtons;
         private float mSwipeX, mSwipeY;
+        /* Captured touchpad: where the finger was, and pixels per unit */
+        private float mPadX = Float.NaN, mPadY = Float.NaN;
+        private float mPadScale = 1f;
 
         WaylandView(Context context) {
             super(context);
@@ -226,6 +241,13 @@ public class WaylandWindowActivity extends Activity {
                     pointer(e, POINTER_MOVE);
                     return true;
                 case MotionEvent.ACTION_HOVER_EXIT:
+                    /* The touchpad ends its hover as the finger lifts, the pointer still
+                     * in the view: only a pointer out of it leaves (SDL locks the
+                     * pointer only for the window it is in) */
+                    if (e.getX() >= 0 && e.getY() >= 0 && e.getX() < getWidth()
+                            && e.getY() < getHeight()) {
+                        return true;
+                    }
                     pointer(e, POINTER_LEAVE);
                     return true;
                 default:
@@ -234,8 +256,57 @@ public class WaylandWindowActivity extends Activity {
         }
 
         @Override
+        public void onPointerCaptureChange(boolean hasCapture) {
+            if (!hasCapture) WaylandCompositor.nativeCaptureLost(mId);
+            mPadX = Float.NaN;
+        }
+
+        /* The pointer captured: its motion as deltas */
+        @Override
+        public boolean onCapturedPointerEvent(MotionEvent e) {
+            float dx = 0, dy = 0;
+            if (e.isFromSource(InputDevice.SOURCE_TOUCHPAD)) {
+                /* The touchpad gives where the finger is: deltas from there, in
+                 * pixels at about 8 per millimeter */
+                InputDevice dev = e.getDevice();
+                InputDevice.MotionRange range =
+                        dev != null ? dev.getMotionRange(MotionEvent.AXIS_X) : null;
+                if (range != null && range.getResolution() > 0) {
+                    mPadScale = 8f / range.getResolution();
+                }
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN || Float.isNaN(mPadX)
+                        || e.getPointerCount() > 1) {
+                    mPadX = e.getX();
+                    mPadY = e.getY();
+                } else if (a == MotionEvent.ACTION_MOVE) {
+                    dx = (e.getX() - mPadX) * mPadScale;
+                    dy = (e.getY() - mPadY) * mPadScale;
+                    mPadX = e.getX();
+                    mPadY = e.getY();
+                }
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) mPadX = Float.NaN;
+            } else {
+                for (int h = 0; h < e.getHistorySize(); h++) {
+                    dx += e.getHistoricalX(h);
+                    dy += e.getHistoricalY(h);
+                }
+                dx += e.getX();
+                dy += e.getY();
+            }
+            WaylandCompositor.nativeRelative(mId, dx, dy, e.getButtonState(), e.getEventTime());
+            return true;
+        }
+
+        @Override
         public boolean dispatchKeyEvent(KeyEvent e) {
             int code = e.getKeyCode();
+            /* Ctrl+Alt lets the pointer go, as in virtual machines */
+            if (hasPointerCapture() && e.getAction() == KeyEvent.ACTION_DOWN
+                    && e.isCtrlPressed() && e.isAltPressed()) {
+                releasePointerCapture();
+                return true;
+            }
             /* The keys of the system stay the system's */
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
                     || code == KeyEvent.KEYCODE_VOLUME_MUTE || code == KeyEvent.KEYCODE_POWER

@@ -32,6 +32,20 @@ class Display;
 struct Surface;
 struct Toplevel;
 
+/* A locked pointer (pointer constraints), active while its surface has the pointer */
+struct PointerLock {
+    Display* display = nullptr;
+    wl_resource* resource = nullptr;
+    Surface* surface = nullptr;
+    bool persistent = false;
+    bool active = false;
+    bool dead = false;  // a oneshot lock that was released
+};
+
+void SendLocked(PointerLock* l);
+void SendUnlocked(PointerLock* l);
+void SendRelativeMotion(wl_resource* r, uint64_t usec, double dx, double dy);
+
 /* What Java gets told: implemented in jni.cpp */
 struct Callbacks {
     virtual ~Callbacks() = default;
@@ -42,6 +56,8 @@ struct Callbacks {
                                const std::string& app_id) = 0;
     /* The toplevel is gone (or unmapped): close its window */
     virtual void ToplevelUnmapped(int64_t id) = 0;
+    /* A program locks the pointer in the window (or lets it go) */
+    virtual void PointerCapture(int64_t id, bool capture) = 0;
 };
 
 /* A dmabuf wl_buffer, alive or not (its client may destroy it while shown) */
@@ -229,6 +245,19 @@ class Display {
     /* An xdg_popup grab: it takes the keyboard, a click elsewhere dismisses it */
     void GrabPopup(Surface* p);
 
+    /* Pointer constraints */
+    void AddRelativePointer(wl_resource* r) { relatives_.push_back(r); }
+    void LockRequested(PointerLock* l);
+    void LockDestroyed(PointerLock* l);
+    /* From Java: the capture ended (the window lost the focus), or motion while captured */
+    void CaptureLost(int64_t id);
+    void Relative(int64_t id, float dx, float dy, int buttons, uint32_t time);
+    /* wp_pointer_warp_v1: warps to the center over and over capture the pointer,
+     * which then moves from where it was warped to, by the deltas; a cursor set
+     * again (a menu) lets it go */
+    void Warp(Surface* s, double x, double y);
+    void CursorSet();
+
   private:
     void Run();
     void RunTasks();
@@ -255,7 +284,14 @@ class Display {
     bool quit_ = false;
 
     std::map<int64_t, Toplevel*> toplevels_;
-    std::vector<wl_resource*> pointers_, keyboards_, touches_, outputs_;
+    std::vector<wl_resource*> pointers_, keyboards_, touches_, outputs_, relatives_;
+    std::vector<PointerLock*> locks_;
+    PointerLock* active_lock_ = nullptr;
+    bool warp_mode_ = false;
+    Surface* warp_surface_ = nullptr;
+    double warp_x_ = 0, warp_y_ = 0;
+    uint32_t last_warp_ms_ = 0;
+    void UpdateLock();
     Surface* pointer_focus_ = nullptr;
     Surface* keyboard_focus_ = nullptr;
     std::map<int, Surface*> touch_focus_;
@@ -265,6 +301,7 @@ class Display {
      * two fingers, which starts with the pointer leaving */
     int64_t last_toplevel_ = 0;
     float last_x_ = 0, last_y_ = 0;
+    float prev_x_ = -1, prev_y_ = -1;  // for relative motion
     xkb_context* xkb_context_ = nullptr;
     xkb_keymap* xkb_keymap_ = nullptr;
     xkb_state* xkb_state_ = nullptr;

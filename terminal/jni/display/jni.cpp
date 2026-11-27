@@ -20,7 +20,7 @@ namespace {
 
 JavaVM* g_vm;
 jclass g_class;
-jmethodID g_mapped, g_title, g_unmapped;
+jmethodID g_mapped, g_title, g_unmapped, g_capture;
 pthread_key_t g_detach_key;
 
 std::mutex g_mu;
@@ -57,6 +57,13 @@ struct JavaCallbacks : Callbacks {
         env->CallStaticVoidMethod(g_class, g_title, static_cast<jlong>(id), t, a);
         env->DeleteLocalRef(t);
         env->DeleteLocalRef(a);
+        env->ExceptionClear();
+    }
+    void PointerCapture(int64_t id, bool capture) override {
+        JNIEnv* env = Env();
+        if (!env) return;
+        env->CallStaticVoidMethod(g_class, g_capture, static_cast<jlong>(id),
+                                  static_cast<jboolean>(capture));
         env->ExceptionClear();
     }
     void ToplevelUnmapped(int64_t id) override {
@@ -145,6 +152,14 @@ void Touch(JNIEnv*, jclass, jlong id, jint action, jint pointer, jfloat x, jfloa
     PostTo(id, [=](Display* d) { d->Touch(id, action, pointer, x, y, static_cast<uint32_t>(time)); });
 }
 
+void Relative(JNIEnv*, jclass, jlong id, jfloat dx, jfloat dy, jint buttons, jlong time) {
+    PostTo(id, [=](Display* d) { d->Relative(id, dx, dy, buttons, static_cast<uint32_t>(time)); });
+}
+
+void CaptureLost(JNIEnv*, jclass, jlong id) {
+    PostTo(id, [id](Display* d) { d->CaptureLost(id); });
+}
+
 void Key(JNIEnv*, jclass, jlong id, jint code, jboolean down, jlong time) {
     PostTo(id, [=](Display* d) { d->Key(id, code, down, static_cast<uint32_t>(time)); });
 }
@@ -159,6 +174,8 @@ const JNINativeMethod kMethods[] = {
     {"nativePointer", "(JIFFIFFJ)V", reinterpret_cast<void*>(Pointer)},
     {"nativeTouch", "(JIIFFJ)V", reinterpret_cast<void*>(Touch)},
     {"nativeKey", "(JIZJ)V", reinterpret_cast<void*>(Key)},
+    {"nativeRelative", "(JFFIJ)V", reinterpret_cast<void*>(Relative)},
+    {"nativeCaptureLost", "(J)V", reinterpret_cast<void*>(CaptureLost)},
 };
 
 }  // namespace
@@ -178,7 +195,8 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     g_title = env->GetStaticMethodID(c, "onToplevelTitle",
                                      "(JLjava/lang/String;Ljava/lang/String;)V");
     g_unmapped = env->GetStaticMethodID(c, "onToplevelUnmapped", "(J)V");
-    if (!g_mapped || !g_title || !g_unmapped) return JNI_ERR;
+    g_capture = env->GetStaticMethodID(c, "onPointerCapture", "(JZ)V");
+    if (!g_mapped || !g_title || !g_unmapped || !g_capture) return JNI_ERR;
     if (env->RegisterNatives(c, kMethods, sizeof(kMethods) / sizeof(kMethods[0])) != 0)
         return JNI_ERR;
     return JNI_VERSION_1_6;
