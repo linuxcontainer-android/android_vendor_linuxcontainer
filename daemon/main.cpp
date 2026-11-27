@@ -28,11 +28,11 @@ constexpr char kDefaultDir[] = "/data/linuxcontainer";
 
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "--init") == 0)
-        return linuxcontainer::RunContainerInit(argc, argv);
+        return linuxcontainerd::RunContainerInit(argc, argv);
     if (argc > 1 && strcmp(argv[1], "--attach") == 0)
-        return linuxcontainer::RunAttach(argc, argv);
+        return linuxcontainerd::RunAttach(argc, argv);
     if (argc > 1 && strcmp(argv[1], "--extract") == 0)
-        return linuxcontainer::RunExtract(argc, argv);
+        return linuxcontainerd::RunExtract(argc, argv);
 
     android::base::InitLogging(argv, android::base::LogdLogger(android::base::SYSTEM));
 
@@ -49,11 +49,11 @@ int main(int argc, char** argv) {
     exe[n] = '\0';
 
     const char* dir = getenv("LINUXCONTAINER_DIR");
-    auto service = android::sp<linuxcontainer::LinuxContainerService>::make(
+    auto service = android::sp<linuxcontainerd::LinuxContainerService>::make(
             dir ? dir : kDefaultDir, exe);
-    if (!linuxcontainer::SetupCgroupRoot()) LOG(FATAL) << "no cgroups for the containers";
+    if (!linuxcontainerd::SetupCgroupRoot()) LOG(FATAL) << "no cgroups for the containers";
     service->StartReaper();
-    linuxcontainer::StartDnsProxy();
+    linuxcontainerd::StartDnsProxy();
 
     android::ProcessState::self()->setThreadPoolMaxThreadCount(4);
     android::status_t status =

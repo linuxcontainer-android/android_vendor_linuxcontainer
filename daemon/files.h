@@ -8,7 +8,7 @@
 
 #include <android-base/unique_fd.h>
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 /* A file of a container */
 struct FileInfo {
@@ -54,4 +54,4 @@ class UserFiles {
     bool ok_ = false;
 };
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

@@ -6,7 +6,7 @@
 
 #include <android-base/unique_fd.h>
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 /* The resource limits of a container */
 struct Limits {
@@ -39,4 +39,4 @@ android::base::unique_fd OpenSessionCgroup(const std::string& name);
 /* Kills whatever is left in the cgroups of NAME and removes them */
 void RemoveCgroup(const std::string& name);
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

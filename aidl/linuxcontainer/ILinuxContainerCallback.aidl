@@ -1,6 +1,6 @@
-package org.linuxtabp11.linuxcontainer;
+package linuxcontainer;
 
-import org.linuxtabp11.linuxcontainer.ContainerState;
+import linuxcontainer.ContainerState;
 
 /** Notifications of the container service. */
 oneway interface ILinuxContainerCallback {

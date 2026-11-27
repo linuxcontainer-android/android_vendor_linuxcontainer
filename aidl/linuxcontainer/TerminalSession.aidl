@@ -1,4 +1,4 @@
-package org.linuxtabp11.linuxcontainer;
+package linuxcontainer;
 
 /** A login session on a pseudo-terminal of a container. */
 parcelable TerminalSession {

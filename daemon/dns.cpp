@@ -24,7 +24,7 @@
 #include <android-base/logging.h>
 #include <android/multinetwork.h>
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 namespace {
 
@@ -100,4 +100,4 @@ void StartDnsProxy() {
     std::thread(Serve, sock).detach();
 }
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal;
+package linuxcontainer.terminal;
 
 import android.content.ComponentName;
 import android.content.Context;
@@ -33,10 +33,10 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.snackbar.Snackbar;
 
-import org.linuxtabp11.linuxcontainer.ContainerConfig;
-import org.linuxtabp11.linuxcontainer.ContainerState;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
+import linuxcontainer.ContainerConfig;
+import linuxcontainer.ContainerState;
+import linuxcontainer.ILinuxContainerCallback;
+import linuxcontainer.ILinuxContainerService;
 
 import java.util.ArrayList;
 import java.util.List;

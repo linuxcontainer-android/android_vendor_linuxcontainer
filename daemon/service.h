@@ -9,18 +9,18 @@
 #include <string>
 #include <vector>
 
-#include <org/linuxtabp11/linuxcontainer/BnLinuxContainerService.h>
+#include <linuxcontainer/BnLinuxContainerService.h>
 
 #include "files.h"
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 using ::android::binder::Status;
 using ::android::sp;
-using ::org::linuxtabp11::linuxcontainer::BnLinuxContainerService;
-using ::org::linuxtabp11::linuxcontainer::ContainerState;
-using ::org::linuxtabp11::linuxcontainer::ILinuxContainerCallback;
-using ::org::linuxtabp11::linuxcontainer::TerminalSession;
+using ::linuxcontainer::BnLinuxContainerService;
+using ::linuxcontainer::ContainerState;
+using ::linuxcontainer::ILinuxContainerCallback;
+using ::linuxcontainer::TerminalSession;
 
 class LinuxContainerService : public BnLinuxContainerService {
   public:
@@ -40,9 +40,9 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status deleteContainer(const std::string& name) override;
     Status getDiskUsage(const std::string& name, std::vector<int64_t>* usage) override;
     Status listFiles(const std::string& name, const std::string& user, const std::string& path,
-                     std::vector<::org::linuxtabp11::linuxcontainer::FileEntry>* entries) override;
+                     std::vector<::linuxcontainer::FileEntry>* entries) override;
     Status statFile(const std::string& name, const std::string& user, const std::string& path,
-                    ::org::linuxtabp11::linuxcontainer::FileEntry* entry) override;
+                    ::linuxcontainer::FileEntry* entry) override;
     Status openFile(const std::string& name, const std::string& user, const std::string& path,
                     const std::string& mode, ::android::os::ParcelFileDescriptor* fd) override;
     Status createFile(const std::string& name, const std::string& user, const std::string& path,
@@ -52,9 +52,9 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status renameFile(const std::string& name, const std::string& user, const std::string& from,
                       const std::string& to) override;
     Status getConfig(const std::string& name,
-                     ::org::linuxtabp11::linuxcontainer::ContainerConfig* config) override;
+                     ::linuxcontainer::ContainerConfig* config) override;
     Status setConfig(const std::string& name,
-                     const ::org::linuxtabp11::linuxcontainer::ContainerConfig& config) override;
+                     const ::linuxcontainer::ContainerConfig& config) override;
     Status openTerminal(const std::string& name, const std::string& user,
                         const std::optional<std::string>& command, int32_t cols,
                         int32_t rows, TerminalSession* session) override;
@@ -97,4 +97,4 @@ class LinuxContainerService : public BnLinuxContainerService {
     std::vector<sp<ILinuxContainerCallback>> callbacks_;
 };
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

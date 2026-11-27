@@ -1,15 +1,15 @@
-package org.linuxtabp11.linuxcontainer;
+package linuxcontainer;
 
-import org.linuxtabp11.linuxcontainer.ContainerConfig;
-import org.linuxtabp11.linuxcontainer.ContainerState;
-import org.linuxtabp11.linuxcontainer.FileEntry;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
-import org.linuxtabp11.linuxcontainer.TerminalSession;
+import linuxcontainer.ContainerConfig;
+import linuxcontainer.ContainerState;
+import linuxcontainer.FileEntry;
+import linuxcontainer.ILinuxContainerCallback;
+import linuxcontainer.TerminalSession;
 
 /**
  * Linux environments in containers (linuxcontainerd), in the spirit of AVF
  * but without virtualization: the containers share the kernel of Android.
- * Callers need org.linuxtabp11.permission.MANAGE_LINUX_CONTAINERS. Errors are
+ * Callers need linuxcontainer.permission.MANAGE_LINUX_CONTAINERS. Errors are
  * ServiceSpecificExceptions with the codes below.
  */
 interface ILinuxContainerService {

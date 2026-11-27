@@ -23,7 +23,7 @@
 #include <android-base/parseint.h>
 #include <android-base/strings.h>
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 using ::android::base::unique_fd;
 
@@ -227,4 +227,4 @@ int UserFiles::Rename(const std::string& from, const std::string& to) {
                    : 0;
 }
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

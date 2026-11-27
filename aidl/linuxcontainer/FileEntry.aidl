@@ -1,4 +1,4 @@
-package org.linuxtabp11.linuxcontainer;
+package linuxcontainer;
 
 /** A file of a container, as listFiles and statFile give it. */
 parcelable FileEntry {

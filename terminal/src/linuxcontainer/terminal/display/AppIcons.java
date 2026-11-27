@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal.display;
+package linuxcontainer.terminal.display;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
-import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
+import linuxcontainer.ILinuxContainerService;
 
 import java.io.BufferedReader;
 import java.io.FileInputStream;
@@ -65,13 +65,13 @@ final class AppIcons {
         String lower = appId.toLowerCase(java.util.Locale.ROOT);
         String byClass = null;
         for (String dir : dirs) {
-            org.linuxtabp11.linuxcontainer.FileEntry[] files;
+            linuxcontainer.FileEntry[] files;
             try {
                 files = service.listFiles(container, user, dir);
             } catch (Exception e) {
                 continue;
             }
-            for (org.linuxtabp11.linuxcontainer.FileEntry f : files) {
+            for (linuxcontainer.FileEntry f : files) {
                 String name = f.name.toLowerCase(java.util.Locale.ROOT);
                 if (f.directory || !name.endsWith(".desktop")) continue;
                 boolean byName = name.endsWith("." + lower + ".desktop");

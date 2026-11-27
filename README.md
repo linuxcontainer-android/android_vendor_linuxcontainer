@@ -2,7 +2,7 @@
 
 Linux environments in containers for Android apps, in the spirit of AVF but
 with containers instead of virtual machines: a system service
-(`linuxcontainerd`, AIDL `org.linuxtabp11.linuxcontainer`), the Terminal app
+(`linuxcontainerd`, AIDL `linuxcontainer`), the Terminal app
 (terminal sessions, container management, the containers' files in Files, a
 Wayland compositor for their graphical programs), and `lcctl` for tests from
 the adb shell (debug builds).
@@ -21,7 +21,7 @@ It also needs, in the manifest:
    their own files and dac);
  - `packages/apps/Settings` with the switch in the developer options;
  - optionally `frameworks/base` with the captions from the task description
-   in WM Shell (`org.linuxtabp11.window.CAPTION_FROM_TASK_DESCRIPTION`), for
+   in WM Shell (`linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION`), for
    the titles and icons of the Wayland windows.
 
 ## What the device needs

@@ -31,7 +31,7 @@
 #include <android-base/logging.h>
 #include <android-base/strings.h>
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 using ::android::base::unique_fd;
 
@@ -153,4 +153,4 @@ void RemoveCgroup(const std::string& name) {
     RemoveTree(path);
 }
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

@@ -1,6 +1,6 @@
 #pragma once
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 /* linuxcontainerd --init ROOTFS HOSTNAME READY_FD: PID 1 of a container */
 int RunContainerInit(int argc, char** argv);
@@ -25,4 +25,4 @@ int RunAttach(int argc, char** argv);
  */
 int RunExtract(int argc, char** argv);
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

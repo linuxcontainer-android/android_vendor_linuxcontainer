@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal;
+package linuxcontainer.terminal;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -22,9 +22,9 @@ import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 
-import org.linuxtabp11.linuxcontainer.ContainerState;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
+import linuxcontainer.ContainerState;
+import linuxcontainer.ILinuxContainerCallback;
+import linuxcontainer.ILinuxContainerService;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -80,7 +80,7 @@ public class SessionService extends Service implements TerminalSessionClient {
     @Override
     public void onCreate() {
         super.onCreate();
-        bindService(new Intent(this, org.linuxtabp11.linuxcontainer.terminal.display.DisplayService.class),
+        bindService(new Intent(this, linuxcontainer.terminal.display.DisplayService.class),
                 mDisplay, BIND_AUTO_CREATE | BIND_IMPORTANT);
         new Thread(() -> {
             IBinder binder = ServiceManager.checkService(SERVICE);
@@ -127,7 +127,7 @@ public class SessionService extends Service implements TerminalSessionClient {
     private static final String CHANNEL_CREATING = "creating";
     private static final int NOTIFICATION_ID = 1;
     private static final int NOTIFICATION_CREATED = 2;
-    static final String ACTION_EXIT = "org.linuxtabp11.linuxcontainer.terminal.EXIT";
+    static final String ACTION_EXIT = "linuxcontainer.terminal.EXIT";
     static final int MAIN_WINDOW = 0;
 
     /** What a window hears about the sessions. Main thread. */
@@ -421,7 +421,7 @@ public class SessionService extends Service implements TerminalSessionClient {
                 }
                 if (service.getState(name) != ContainerState.RUNNING) service.start(name);
                 TerminalSettings settings = new TerminalSettings(this);
-                org.linuxtabp11.linuxcontainer.TerminalSession ts = service.openTerminal(
+                linuxcontainer.TerminalSession ts = service.openTerminal(
                         name, user != null ? user : settings.user(), command, 80, 24);
                 int scrollback = settings.scrollback();
                 final String opened = name;

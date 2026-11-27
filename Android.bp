@@ -2,8 +2,8 @@
 // in the spirit of AVF (README.md).
 
 aidl_interface {
-    name: "org.linuxtabp11.linuxcontainer",
-    srcs: ["aidl/org/linuxtabp11/linuxcontainer/*.aidl"],
+    name: "linuxcontainer",
+    srcs: ["aidl/linuxcontainer/*.aidl"],
     local_include_dir: "aidl",
     unstable: true,
     system_ext_specific: true,
@@ -41,7 +41,7 @@ cc_defaults {
         "libutils",
     ],
     static_libs: [
-        "org.linuxtabp11.linuxcontainer-cpp",
+        "linuxcontainer-cpp",
     ],
 }
 

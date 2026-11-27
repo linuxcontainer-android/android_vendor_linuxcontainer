@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal;
+package linuxcontainer.terminal;
 
 import android.os.ParcelFileDescriptor;
 import android.util.Log;

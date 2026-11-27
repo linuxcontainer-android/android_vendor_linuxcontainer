@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal.display;
+package linuxcontainer.terminal.display;
 
 import android.app.Service;
 import android.content.Intent;
@@ -11,10 +11,10 @@ import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.util.Log;
 
-import org.linuxtabp11.linuxcontainer.ContainerState;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerCallback;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
-import org.linuxtabp11.linuxcontainer.terminal.R;
+import linuxcontainer.ContainerState;
+import linuxcontainer.ILinuxContainerCallback;
+import linuxcontainer.ILinuxContainerService;
+import linuxcontainer.terminal.R;
 
 import java.io.IOException;
 import java.io.InputStream;

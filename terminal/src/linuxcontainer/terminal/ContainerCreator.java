@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal;
+package linuxcontainer.terminal;
 
 import android.os.ParcelFileDescriptor;
 
@@ -8,7 +8,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.archivers.tar.TarConstants;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
+import linuxcontainer.ILinuxContainerService;
 import org.tukaani.xz.XZInputStream;
 
 import java.io.BufferedInputStream;

@@ -1,4 +1,4 @@
-package org.linuxtabp11.linuxcontainer;
+package linuxcontainer;
 
 /** State of a Linux container. */
 @Backing(type="int")

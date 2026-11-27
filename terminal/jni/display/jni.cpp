@@ -206,7 +206,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* env;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     pthread_key_create(&g_detach_key, [](void*) { g_vm->DetachCurrentThread(); });
-    jclass c = env->FindClass("org/linuxtabp11/linuxcontainer/terminal/display/WaylandCompositor");
+    jclass c = env->FindClass("linuxcontainer/terminal/display/WaylandCompositor");
     if (!c) return JNI_ERR;
     g_class = static_cast<jclass>(env->NewGlobalRef(c));
     g_mapped = env->GetStaticMethodID(c, "onToplevelMapped", "(Ljava/lang/String;JII)V");

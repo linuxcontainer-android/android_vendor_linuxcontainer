@@ -40,7 +40,7 @@
 
 #include <string>
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 namespace {
 
@@ -592,4 +592,4 @@ int RunAttach(int argc, char** argv) {
     return 128 + WTERMSIG(status);
 }
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

@@ -35,15 +35,15 @@
 #include "files.h"
 #include "runtime.h"
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 using ::android::base::unique_fd;
 using ::android::os::ParcelFileDescriptor;
-using ::org::linuxtabp11::linuxcontainer::ILinuxContainerService;
+using ::linuxcontainer::ILinuxContainerService;
 
 namespace {
 
-constexpr char kPermission[] = "org.linuxtabp11.permission.MANAGE_LINUX_CONTAINERS";
+constexpr char kPermission[] = "linuxcontainer.permission.MANAGE_LINUX_CONTAINERS";
 constexpr char kMountDir[] = "/mnt/linuxcontainer";
 
 /* The login shells of the containers find the Wayland display of Android with this */
@@ -511,8 +511,8 @@ Status LinuxContainerService::WithFiles(const std::string& name, const std::stri
 
 namespace {
 
-::org::linuxtabp11::linuxcontainer::FileEntry ToEntry(const FileInfo& info) {
-    ::org::linuxtabp11::linuxcontainer::FileEntry e;
+::linuxcontainer::FileEntry ToEntry(const FileInfo& info) {
+    ::linuxcontainer::FileEntry e;
     e.name = info.name;
     e.directory = info.directory;
     e.size = info.size;
@@ -525,7 +525,7 @@ namespace {
 
 Status LinuxContainerService::listFiles(
         const std::string& name, const std::string& user, const std::string& path,
-        std::vector<::org::linuxtabp11::linuxcontainer::FileEntry>* entries) {
+        std::vector<::linuxcontainer::FileEntry>* entries) {
     return WithFiles(name, user, [&](UserFiles& files) {
         std::vector<FileInfo> infos;
         int err = files.List(path, &infos);
@@ -536,7 +536,7 @@ Status LinuxContainerService::listFiles(
 
 Status LinuxContainerService::statFile(const std::string& name, const std::string& user,
                                        const std::string& path,
-                                       ::org::linuxtabp11::linuxcontainer::FileEntry* entry) {
+                                       ::linuxcontainer::FileEntry* entry) {
     return WithFiles(name, user, [&](UserFiles& files) {
         FileInfo info;
         int err = files.Stat(path, &info);
@@ -580,7 +580,7 @@ Status LinuxContainerService::renameFile(const std::string& name, const std::str
 }
 
 Status LinuxContainerService::getConfig(
-        const std::string& name, ::org::linuxtabp11::linuxcontainer::ContainerConfig* out) {
+        const std::string& name, ::linuxcontainer::ContainerConfig* out) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     if (!Exists(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
@@ -593,7 +593,7 @@ Status LinuxContainerService::getConfig(
 }
 
 Status LinuxContainerService::setConfig(
-        const std::string& name, const ::org::linuxtabp11::linuxcontainer::ContainerConfig& in) {
+        const std::string& name, const ::linuxcontainer::ContainerConfig& in) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     if (!Exists(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
@@ -728,4 +728,4 @@ void LinuxContainerService::Reaper() {
     }
 }
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

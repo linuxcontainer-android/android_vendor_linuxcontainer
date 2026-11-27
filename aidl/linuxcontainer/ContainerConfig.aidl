@@ -1,4 +1,4 @@
-package org.linuxtabp11.linuxcontainer;
+package linuxcontainer;
 
 /** The settings of a container (getConfig gives them with the defaults in place). */
 parcelable ContainerConfig {

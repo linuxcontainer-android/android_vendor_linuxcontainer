@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal;
+package linuxcontainer.terminal;
 
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -23,9 +23,9 @@ import android.system.OsConstants;
 import android.util.Log;
 import android.webkit.MimeTypeMap;
 
-import org.linuxtabp11.linuxcontainer.ContainerState;
-import org.linuxtabp11.linuxcontainer.FileEntry;
-import org.linuxtabp11.linuxcontainer.ILinuxContainerService;
+import linuxcontainer.ContainerState;
+import linuxcontainer.FileEntry;
+import linuxcontainer.ILinuxContainerService;
 
 import java.io.FileDescriptor;
 import java.io.FileNotFoundException;
@@ -40,7 +40,7 @@ import java.io.IOException;
  */
 public class ContainerDocumentsProvider extends DocumentsProvider {
     private static final String TAG = "LinuxTerminal";
-    static final String AUTHORITY = "org.linuxtabp11.linuxcontainer.terminal.documents";
+    static final String AUTHORITY = "linuxcontainer.terminal.documents";
     private static final String SERVICE = "linuxcontainer";
 
     private static final String[] ROOT_COLUMNS = {

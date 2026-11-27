@@ -20,13 +20,13 @@
 #include <android-base/unique_fd.h>
 #include <binder/IServiceManager.h>
 #include <binder/ProcessState.h>
-#include <org/linuxtabp11/linuxcontainer/ILinuxContainerService.h>
+#include <linuxcontainer/ILinuxContainerService.h>
 
 using ::android::sp;
 using ::android::binder::Status;
-using ::org::linuxtabp11::linuxcontainer::ContainerState;
-using ::org::linuxtabp11::linuxcontainer::ILinuxContainerService;
-using ::org::linuxtabp11::linuxcontainer::TerminalSession;
+using ::linuxcontainer::ContainerState;
+using ::linuxcontainer::ILinuxContainerService;
+using ::linuxcontainer::TerminalSession;
 
 namespace {
 
@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
     if (cmd == "shell") return Shell(svc, name, argc > 3 ? argv[3] : "root");
     if (cmd == "delete") return Check(svc->deleteContainer(name));
     if (cmd == "config") {
-        org::linuxtabp11::linuxcontainer::ContainerConfig config;
+        linuxcontainer::ContainerConfig config;
         if (int r = Check(svc->getConfig(name, &config))) return r;
         if (argc > 3) config.imageInit = std::string(argv[3]) != "minimal";
         if (argc > 6) {

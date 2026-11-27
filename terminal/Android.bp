@@ -104,7 +104,7 @@ android_app {
     system_ext_specific: true,
     static_libs: [
         "linuxterminal-termux-view",
-        "org.linuxtabp11.linuxcontainer-java",
+        "linuxcontainer-java",
         "xz-java",
         "apache-commons-compress",
         "androidx.appcompat_appcompat",

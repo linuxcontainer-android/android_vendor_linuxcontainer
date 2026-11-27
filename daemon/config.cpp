@@ -16,7 +16,7 @@
 #include <android-base/parseint.h>
 #include <android-base/strings.h>
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 Config LoadConfig(const std::string& path) {
     Config config;
@@ -58,4 +58,4 @@ bool SaveConfig(const std::string& path, const Config& config) {
     return true;
 }
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

@@ -10,10 +10,10 @@
         android:shortcutLongLabel="@string/containers">
         <intent
             android:action="android.intent.action.MAIN"
-            android:targetPackage="org.linuxtabp11.linuxcontainer.terminal"
-            android:targetClass="org.linuxtabp11.linuxcontainer.terminal.TerminalActivity">
+            android:targetPackage="linuxcontainer.terminal"
+            android:targetClass="linuxcontainer.terminal.TerminalActivity">
             <extra
-                android:name="org.linuxtabp11.linuxcontainer.terminal.SHOW_CONTAINERS"
+                android:name="linuxcontainer.terminal.SHOW_CONTAINERS"
                 android:value="true" />
         </intent>
     </shortcut>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal.display;
+package linuxcontainer.terminal.display;
 
 import android.app.Activity;
 import android.app.ActivityManager;
@@ -21,7 +21,7 @@ import android.window.OnBackInvokedDispatcher;
  * SurfaceView, and the input of the view goes to the program.
  */
 public class WaylandWindowActivity extends Activity {
-    static final String EXTRA_ID = "org.linuxtabp11.linuxcontainer.terminal.display.ID";
+    static final String EXTRA_ID = "linuxcontainer.terminal.display.ID";
 
     /* Pointer actions of nativePointer */
     private static final int POINTER_MOVE = 0, POINTER_LEAVE = 4, POINTER_SCROLL = 5,

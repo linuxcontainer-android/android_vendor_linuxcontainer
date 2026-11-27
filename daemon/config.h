@@ -4,7 +4,7 @@
 
 #include "cgroup.h"
 
-namespace linuxcontainer {
+namespace linuxcontainerd {
 
 /* The settings of a container, kept next to its image (NAME.conf) */
 struct Config {
@@ -17,4 +17,4 @@ Config LoadConfig(const std::string& path);
 
 bool SaveConfig(const std::string& path, const Config& config);
 
-}  // namespace linuxcontainer
+}  // namespace linuxcontainerd

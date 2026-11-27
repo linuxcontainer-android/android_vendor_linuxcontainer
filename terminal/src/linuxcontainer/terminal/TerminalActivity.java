@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal;
+package linuxcontainer.terminal;
 
 import android.content.ComponentName;
 import android.content.Context;
@@ -48,11 +48,11 @@ import java.util.Set;
 public class TerminalActivity extends AppCompatActivity
         implements TerminalViewClient, SessionService.Listener {
     private static final String TAG = "LinuxTerminal";
-    static final String EXTRA_WINDOW = "org.linuxtabp11.linuxcontainer.terminal.WINDOW";
+    static final String EXTRA_WINDOW = "linuxcontainer.terminal.WINDOW";
     /* From the quick actions of the launcher: a new session on a container, or the containers */
-    static final String EXTRA_CONTAINER = "org.linuxtabp11.linuxcontainer.terminal.CONTAINER";
+    static final String EXTRA_CONTAINER = "linuxcontainer.terminal.CONTAINER";
     static final String EXTRA_SHOW_CONTAINERS =
-            "org.linuxtabp11.linuxcontainer.terminal.SHOW_CONTAINERS";
+            "linuxcontainer.terminal.SHOW_CONTAINERS";
     private static final int MIN_FONT_SP = 6;
     private static final int MAX_FONT_SP = 40;
     /* The tab in view is part of the terminal: the same black */
@@ -128,7 +128,7 @@ public class TerminalActivity extends AppCompatActivity
         super.onCreate(savedInstanceState);
         /* The Wayland displays, while a window of the Terminal is open too */
         bindService(new Intent(this,
-                org.linuxtabp11.linuxcontainer.terminal.display.DisplayService.class),
+                linuxcontainer.terminal.display.DisplayService.class),
                 mDisplay, BIND_AUTO_CREATE | BIND_IMPORTANT);
         mWindow = savedInstanceState != null
                 ? savedInstanceState.getInt(EXTRA_WINDOW)

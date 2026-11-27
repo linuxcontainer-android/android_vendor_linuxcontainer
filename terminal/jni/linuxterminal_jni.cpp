@@ -7,7 +7,7 @@
 #include <termios.h>
 
 extern "C" JNIEXPORT jint JNICALL
-Java_org_linuxtabp11_linuxcontainer_terminal_ContainerPty_nativeSetWindowSize(
+Java_linuxcontainer_terminal_ContainerPty_nativeSetWindowSize(
         JNIEnv*, jclass, jint fd, jint rows, jint columns) {
     struct winsize ws = {};
     ws.ws_row = static_cast<unsigned short>(rows);

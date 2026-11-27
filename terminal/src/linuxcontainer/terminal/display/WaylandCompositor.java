@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.linuxtabp11.linuxcontainer.terminal.display;
+package linuxcontainer.terminal.display;
 
 import android.app.ActivityOptions;
 import android.content.Context;
@@ -86,12 +86,12 @@ public final class WaylandCompositor {
     private static void loadIcon(Toplevel t) {
         if (sContext == null || t.container.isEmpty() || t.appId.isEmpty()) return;
         String container = t.container, appId = t.appId;
-        String user = new org.linuxtabp11.linuxcontainer.terminal.TerminalSettings(sContext).user();
+        String user = new linuxcontainer.terminal.TerminalSettings(sContext).user();
         sIconLoader.execute(() -> {
             android.os.IBinder binder = android.os.ServiceManager.checkService("linuxcontainer");
             if (binder == null) return;
             android.graphics.Bitmap icon = sIcons.icon(
-                    org.linuxtabp11.linuxcontainer.ILinuxContainerService.Stub.asInterface(binder),
+                    linuxcontainer.ILinuxContainerService.Stub.asInterface(binder),
                     container, user, appId);
             if (icon == null) return;
             sMain.post(() -> {
