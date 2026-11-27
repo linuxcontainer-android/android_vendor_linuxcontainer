@@ -548,8 +548,29 @@ public class TerminalActivity extends AppCompatActivity
         mMessage.setVisibility(View.VISIBLE);
     }
 
+    /*
+     * Only without a hardware keyboard: with one the IME would show just its
+     * navigation bar, taking height from the terminal
+     */
     private void showKeyboard() {
+        if (hasHardwareKeyboard()) return;
         getSystemService(InputMethodManager.class).showSoftInput(mTerminalView, 0);
+    }
+
+    private boolean hasHardwareKeyboard() {
+        android.content.res.Configuration c = getResources().getConfiguration();
+        return c.keyboard != android.content.res.Configuration.KEYBOARD_NOKEYS
+                && c.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES;
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        /* The cover attached: the soft keyboard goes */
+        if (hasHardwareKeyboard()) {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(
+                    mTerminalView.getWindowToken(), 0);
+        }
     }
 
     private void setFontSize() {
