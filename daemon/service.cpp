@@ -7,6 +7,8 @@
 #include <sched.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -19,6 +21,7 @@
 #include <cstring>
 #include <thread>
 
+#include <linux/openat2.h>
 #include <linux/sched.h>
 
 #include <android-base/logging.h>
@@ -42,6 +45,73 @@ namespace {
 
 constexpr char kPermission[] = "org.linuxtabp11.permission.MANAGE_LINUX_CONTAINERS";
 constexpr char kMountDir[] = "/mnt/linuxcontainer";
+
+/* The login shells of the containers find the Wayland display of Android with this */
+constexpr char kDisplayProfile[] =
+        "# Linux Container Framework: the Wayland display of Android\n"
+        "export WAYLAND_DISPLAY=/run/lcf/wayland-0\n"
+        "if [ -z \"$XDG_RUNTIME_DIR\" ]; then\n"
+        "    XDG_RUNTIME_DIR=/tmp/runtime-$(id -u)\n"
+        "    mkdir -p -m 0700 \"$XDG_RUNTIME_DIR\" && export XDG_RUNTIME_DIR\n"
+        "fi\n";
+
+/* PATH within the root of the container (the init INIT): links stay inside it */
+unique_fd OpenInContainer(pid_t init, const char* path, int flags, mode_t mode = 0) {
+    std::string root = "/proc/" + std::to_string(init) + "/root";
+    unique_fd root_fd(open(root.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    if (root_fd < 0) return {};
+    struct open_how how = {};
+    how.flags = static_cast<uint64_t>(flags) | O_CLOEXEC;
+    how.mode = mode;
+    how.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
+    return unique_fd(static_cast<int>(
+            syscall(__NR_openat2, root_fd.get(), path, &how, sizeof(how))));
+}
+
+/*
+ * The Wayland display of a container: a socket at /run/lcf/wayland-0 in it
+ * (/run is our tmpfs, which its init keeps), for any of its users, and the
+ * profile that points its login shells to it
+ */
+unique_fd CreateDisplaySocket(pid_t init) {
+    unique_fd run = OpenInContainer(init, "/run", O_PATH | O_DIRECTORY);
+    if (run < 0) {
+        PLOG(WARNING) << "display: /run";
+        return {};
+    }
+    if (mkdirat(run.get(), "lcf", 0755) < 0 && errno != EEXIST) {
+        PLOG(WARNING) << "display: /run/lcf";
+        return {};
+    }
+    unique_fd dir(openat(run.get(), "lcf", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (dir < 0) {
+        PLOG(WARNING) << "display: /run/lcf";
+        return {};
+    }
+    /* For every user of the container, whatever the umask of the daemon */
+    fchmodat(run.get(), "lcf", 0755, AT_SYMLINK_NOFOLLOW);
+    unlinkat(dir.get(), "wayland-0", 0);
+    /* bind() takes a path: the directory, as it is open */
+    std::string path = "/proc/self/fd/" + std::to_string(dir.get()) + "/wayland-0";
+    struct sockaddr_un addr = {};
+    addr.sun_family = AF_UNIX;
+    strlcpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path));
+    unique_fd fd(socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+    if (fd < 0 || bind(fd.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0 ||
+        fchmodat(dir.get(), "wayland-0", 0666, 0) < 0 || listen(fd.get(), 16) < 0) {
+        PLOG(WARNING) << "display: socket";
+        return {};
+    }
+
+    unique_fd profile = OpenInContainer(init, "/etc/profile.d/lcf-display.sh",
+                                        O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    if (profile >= 0) {
+        fchmod(profile.get(), 0644);
+        if (write(profile.get(), kDisplayProfile, sizeof(kDisplayProfile) - 1) < 0)
+            PLOG(WARNING) << "display: profile";
+    }
+    return fd;
+}
 constexpr auto kStartTimeout = std::chrono::seconds(15);
 constexpr auto kStopTimeout = std::chrono::seconds(10);
 /* The init of an image stops its services first */
@@ -255,7 +325,24 @@ Status LinuxContainerService::start(const std::string& name) {
                      name + ": the container init failed (see logcat)");
     }
     c.init_kind = ok;
+    c.display = CreateDisplaySocket(pid);
     SetState(name, ContainerState::RUNNING);
+    return Status::ok();
+}
+
+Status LinuxContainerService::openDisplay(const std::string& name, ParcelFileDescriptor* fd) {
+    if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    std::lock_guard<std::mutex> l(mu_);
+    Container& c = containers_[name];
+    if (c.state != ContainerState::RUNNING)
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
+    if (c.display < 0)
+        return Error(ILinuxContainerService::ERROR_START_FAILED, name + ": no display socket");
+    unique_fd dup(fcntl(c.display.get(), F_DUPFD_CLOEXEC, 0));
+    if (dup < 0) return Error(ILinuxContainerService::ERROR_START_FAILED, "dup failed");
+    *fd = ParcelFileDescriptor(std::move(dup));
     return Status::ok();
 }
 
@@ -630,6 +717,7 @@ void LinuxContainerService::Reaper() {
             for (auto& [name, c] : containers_) {
                 if (c.init_pid != pid) continue;
                 c.init_pid = -1;
+                c.display.reset();
                 LOG(INFO) << name << ": init exited, status " << status;
                 RemoveCgroup(name);
                 if (c.state != ContainerState::STARTING)

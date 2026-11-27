@@ -132,3 +132,17 @@ userdebug_or_eng(`
   allow linuxcontainerd su:fifo_file r_file_perms;
   allow linuxcontainerd shell_data_file:file { read getattr };
 ')
+
+# The Wayland display of the containers, served by the compositor of the
+# Terminal: the service creates the socket in the /run of a container (its
+# tmpfs) and hands the app the listening socket; the programs of the
+# container connect to it, and share their buffers with the app as memfds
+allow linuxcontainerd self:unix_stream_socket { create bind listen getattr setopt };
+allow linuxcontainerd tmpfs:sock_file { create getattr setattr unlink };
+allow linuxcontainer linuxcontainerd:unix_stream_socket connectto;
+allow priv_app linuxcontainerd:unix_stream_socket { accept getattr getopt setopt read write shutdown };
+allow priv_app linuxcontainer:fd use;
+allow priv_app linuxcontainer:memfd_file { read write map getattr };
+# ... and the compositor sends them its keymap as a memfd
+allow linuxcontainer priv_app:fd use;
+allow linuxcontainer priv_app:memfd_file { read write getattr map };

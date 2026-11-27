@@ -58,6 +58,7 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status openTerminal(const std::string& name, const std::string& user,
                         const std::optional<std::string>& command, int32_t cols,
                         int32_t rows, TerminalSession* session) override;
+    Status openDisplay(const std::string& name, ::android::os::ParcelFileDescriptor* fd) override;
     Status registerCallback(const sp<ILinuxContainerCallback>& callback) override;
     Status unregisterCallback(const sp<ILinuxContainerCallback>& callback) override;
 
@@ -66,6 +67,7 @@ class LinuxContainerService : public BnLinuxContainerService {
         ContainerState state = ContainerState::STOPPED;
         pid_t init_pid = -1;
         char init_kind = 1;  // what its init is (InitKind): how it is stopped
+        ::android::base::unique_fd display;  // listening socket of its Wayland display
     };
 
     Status CheckCaller();

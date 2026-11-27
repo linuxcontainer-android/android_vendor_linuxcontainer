@@ -91,6 +91,13 @@ interface ILinuxContainerService {
     void renameFile(@utf8InCpp String name, @utf8InCpp String user, @utf8InCpp String from,
             @utf8InCpp String to);
 
+    /**
+     * The Wayland display of a running container: the listening socket of
+     * /run/lcf/wayland-0 in it (WAYLAND_DISPLAY in its login shells), for the
+     * compositor to accept its clients on. It goes when the container stops.
+     */
+    ParcelFileDescriptor openDisplay(@utf8InCpp String name);
+
     void registerCallback(ILinuxContainerCallback callback);
     void unregisterCallback(ILinuxContainerCallback callback);
 }
