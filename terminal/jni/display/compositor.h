@@ -44,6 +44,29 @@ struct Callbacks {
     virtual void ToplevelUnmapped(int64_t id) = 0;
 };
 
+/* A dmabuf wl_buffer, alive or not (its client may destroy it while shown) */
+struct DmabufState {
+    wl_resource* resource = nullptr;
+    bool alive = true;
+};
+
+/* A dmabuf of a program, as a gralloc buffer */
+struct DmabufBuffer {
+    wl_resource* resource = nullptr;
+    int32_t width = 0, height = 0;
+    bool opaque = false;
+    AHardwareBuffer* ahb = nullptr;
+    int sync_fd = -1;  // its first plane: for the fence of its rendering
+    std::shared_ptr<DmabufState> state;
+};
+
+DmabufBuffer* DmabufFromResource(wl_resource* r);
+/* The fence of the rendering into B (a sync file), or -1 */
+int DmabufAcquireFence(DmabufBuffer* b);
+/* Back to its program, once FENCE (if any) signals: the event loop of D waits */
+void DmabufRelease(Display* d, std::shared_ptr<DmabufState> state, AHardwareBuffer* ahb,
+                   int fence);
+
 /* A buffer of a layer, as SurfaceFlinger has it or not */
 struct LayerBuffer {
     AHardwareBuffer* ahb = nullptr;
@@ -59,6 +82,10 @@ struct Layer {
     std::vector<LayerBuffer> buffers;
     int current = -1;  // the buffer the layer shows
     bool visible = false;
+    /* Or the dmabuf it shows */
+    std::shared_ptr<DmabufState> dma_shown;
+    AHardwareBuffer* dma_shown_ahb = nullptr;
+    Display* display = nullptr;
     ~Layer();
 };
 
@@ -94,6 +121,11 @@ struct Surface {
     /* Damage, in buffer pixels: pending, and that of the last frames (to
      * bring each layer buffer up to date with only what changed) */
     std::vector<ARect> pending_damage;  // a few rectangles, merged beyond
+    /* A dmabuf committed and not shown yet (held from its program until then) */
+    bool is_dma = false;
+    std::shared_ptr<DmabufState> dma_next_state;
+    AHardwareBuffer* dma_next = nullptr;
+    int dma_next_fence = -1;
     uint64_t frame = 0;
     std::deque<std::pair<uint64_t, std::vector<ARect>>> damage;
 

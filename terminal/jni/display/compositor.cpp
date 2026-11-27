@@ -72,6 +72,10 @@ Display* DisplayOfToplevel(int64_t id) {
 }
 
 Layer::~Layer() {
+    if (dma_shown_ahb) {
+        if (display) DmabufRelease(display, dma_shown, dma_shown_ahb, -1);
+        else AHardwareBuffer_release(dma_shown_ahb);
+    }
     if (sc) {
         ASurfaceTransaction* t = ASurfaceTransaction_create();
         ASurfaceTransaction_reparent(t, sc, nullptr);
@@ -358,6 +362,10 @@ void Display::Redraw(Toplevel* t) {
     struct Pending {
         std::shared_ptr<Layer> layer;
         int prev = -1;
+        /* A dmabuf the layer showed until this transaction */
+        bool dma = false;
+        std::shared_ptr<DmabufState> prev_dma;
+        AHardwareBuffer* prev_dma_ahb = nullptr;
     };
     struct Ctx {
         Display* display;
@@ -416,6 +424,7 @@ void Display::Redraw(Toplevel* t) {
         if (!s->layer) {
             s->layer = std::make_shared<Layer>();
             s->layer->sc = ASurfaceControl_create(t->root, "wayland-surface");
+            s->layer->display = this;
             if (!s->layer->sc) {
                 s->layer.reset();
                 continue;
@@ -423,7 +432,24 @@ void Display::Redraw(Toplevel* t) {
             s->content_changed = true;
         }
         Layer* L = s->layer.get();
-        if (s->content_changed) {
+        if (s->content_changed && s->is_dma && !s->dma_next) s->content_changed = false;
+        if (s->content_changed && s->is_dma) {
+            /* The program's own buffer: to SurfaceFlinger as it is */
+            s->content_changed = false;
+            ASurfaceTransaction_setBuffer(tr, L->sc, s->dma_next, s->dma_next_fence);
+            s->dma_next_fence = -1;
+            Pending p;
+            p.layer = s->layer;
+            p.prev = L->current;
+            p.prev_dma = L->dma_shown;
+            p.prev_dma_ahb = L->dma_shown_ahb;
+            p.dma = true;
+            ctx->layers.push_back(std::move(p));
+            L->current = -1;
+            L->dma_shown = std::move(s->dma_next_state);
+            L->dma_shown_ahb = s->dma_next;
+            s->dma_next = nullptr;
+        } else if (s->content_changed) {
             s->content_changed = false;
             /* A free buffer of the size, or a new one */
             int idx = -1;
@@ -508,7 +534,15 @@ void Display::Redraw(Toplevel* t) {
             AHardwareBuffer_unlock(b.ahb, &acquire);
             ASurfaceTransaction_setBuffer(tr, L->sc, b.ahb, acquire);
             b.busy = true;
-            ctx->layers.push_back({s->layer, L->current});
+            Pending p;
+            p.layer = s->layer;
+            p.prev = L->current;
+            /* From a dmabuf to copies: the dmabuf goes back when released */
+            p.prev_dma = std::move(L->dma_shown);
+            p.prev_dma_ahb = L->dma_shown_ahb;
+            p.dma = p.prev_dma_ahb != nullptr;
+            L->dma_shown_ahb = nullptr;
+            ctx->layers.push_back(std::move(p));
             L->current = idx;
         }
         /* Where it goes: its logical rectangle in window pixels */
@@ -569,14 +603,17 @@ void Display::Redraw(Toplevel* t) {
         /* Here on a binder thread: the fences now, the rest on the display's */
         std::vector<int> fences;
         for (auto& p : ctx->layers) {
-            fences.push_back(p.prev >= 0 ? ASurfaceTransactionStats_getPreviousReleaseFenceFd(
-                                                   stats, p.layer->sc)
-                                         : -1);
+            fences.push_back(p.prev >= 0 || p.prev_dma_ahb
+                                     ? ASurfaceTransactionStats_getPreviousReleaseFenceFd(
+                                               stats, p.layer->sc)
+                                     : -1);
         }
         ctx->display->Post([ctx, fences] {
             for (size_t i = 0; i < ctx->layers.size(); ++i) {
                 Pending& p = ctx->layers[i];
-                if (p.prev >= 0 && p.prev < static_cast<int>(p.layer->buffers.size())) {
+                if (p.prev_dma_ahb) {
+                    DmabufRelease(ctx->display, p.prev_dma, p.prev_dma_ahb, fences[i]);
+                } else if (p.prev >= 0 && p.prev < static_cast<int>(p.layer->buffers.size())) {
                     LayerBuffer& b = p.layer->buffers[p.prev];
                     b.busy = false;
                     if (b.release_fence >= 0) close(b.release_fence);
@@ -1028,6 +1065,42 @@ void Display::EnterOutput(Surface* s) {
     for (wl_resource* o : outputs_) {
         if (wl_resource_get_client(o) == c) wl_surface_send_enter(s->resource, o);
     }
+}
+
+void DmabufRelease(Display* d, std::shared_ptr<DmabufState> state, AHardwareBuffer* ahb,
+                   int fence) {
+    struct Wait {
+        std::shared_ptr<DmabufState> state;
+        AHardwareBuffer* ahb;
+        int fence;
+        wl_event_source* source = nullptr;
+    };
+    auto done = [](Wait* w) {
+        if (w->state && w->state->alive) wl_buffer_send_release(w->state->resource);
+        if (w->ahb) AHardwareBuffer_release(w->ahb);
+        if (w->fence >= 0) close(w->fence);
+        if (w->source) wl_event_source_remove(w->source);
+        delete w;
+    };
+    auto* w = new Wait{std::move(state), ahb, fence};
+    if (fence < 0 || !d->display()) {
+        done(w);
+        return;
+    }
+    /* SurfaceFlinger still reads it: when the fence signals */
+    w->source = wl_event_loop_add_fd(
+            wl_display_get_event_loop(d->display()), fence, WL_EVENT_READABLE,
+            [](int, uint32_t, void* data) {
+                auto* w = static_cast<Wait*>(data);
+                if (w->state && w->state->alive) wl_buffer_send_release(w->state->resource);
+                if (w->ahb) AHardwareBuffer_release(w->ahb);
+                close(w->fence);
+                wl_event_source_remove(w->source);
+                delete w;
+                return 0;
+            },
+            w);
+    if (!w->source) done(w);
 }
 
 }  // namespace lcfdisplay

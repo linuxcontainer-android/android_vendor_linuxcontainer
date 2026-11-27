@@ -256,6 +256,11 @@ bool SetupRootfs(const std::string& image, const std::string& root,
         return false;
     for (const char* name : {"null", "zero", "full", "random", "urandom", "tty"})
         BindDevice(dev, name);
+    /* The render node of the GPU: OpenGL and Vulkan of the container on the
+     * hardware (its buffers go to the compositor of the Terminal as dmabufs) */
+    mkdir((dev + "/dri").c_str(), 0755);
+    chmod((dev + "/dri").c_str(), 0755);  // whatever the umask of the daemon
+    BindDevice(dev, "dri/renderD128");
     mkdir((dev + "/pts").c_str(), 0755);
     mkdir((dev + "/shm").c_str(), 01777);
     if (!MountOrLog("devpts", dev + "/pts", "devpts", MS_NOSUID | MS_NOEXEC,

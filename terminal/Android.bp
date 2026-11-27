@@ -55,14 +55,21 @@ cc_library_shared {
     name: "liblinuxdisplay_jni",
     srcs: [
         "jni/display/compositor.cpp",
+        "jni/display/dmabuf.cpp",
         "jni/display/jni.cpp",
         "jni/display/protocol.cpp",
     ],
     generated_sources: ["linuxdisplay_protocol_code"],
     generated_headers: ["linuxdisplay_protocol_header"],
-    header_libs: ["jni_headers"],
+    header_libs: [
+        "jni_headers",
+        "libdrm_headers",
+    ],
+    // The handle of minigbm, the gralloc of the device: dmabufs become its buffers
+    include_dirs: ["external/minigbm/cros_gralloc"],
     shared_libs: [
         "libandroid",
+        "libcutils",
         "liblog",
         "libnativewindow",
     ],

@@ -7,6 +7,8 @@
 #include <wayland-server-core.h>
 #include <wayland-server-protocol.h>
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -142,6 +144,32 @@ void SurfaceCommit(wl_client*, wl_resource* r) {
     if (s->pending.attached) {
         wl_resource* b = s->pending.buffer;
         s->has_content = false;
+        /* A dmabuf committed before and never shown goes back now */
+        if (s->dma_next) {
+            DmabufRelease(s->display, std::move(s->dma_next_state), s->dma_next, -1);
+            s->dma_next = nullptr;
+            if (s->dma_next_fence >= 0) close(s->dma_next_fence);
+            s->dma_next_fence = -1;
+        }
+        s->is_dma = false;
+        DmabufBuffer* db = b ? DmabufFromResource(b) : nullptr;
+        if (db) {
+            /* Held until SurfaceFlinger has shown it and lets it go */
+            wl_list_remove(&s->buffer_destroy.link);
+            AHardwareBuffer_acquire(db->ahb);
+            s->dma_next = db->ahb;
+            s->dma_next_state = db->state;
+            s->dma_next_fence = DmabufAcquireFence(db);
+            s->is_dma = true;
+            s->buf_width = db->width;
+            s->buf_height = db->height;
+            s->buf_format = db->opaque ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888;
+            s->pixels.clear();
+            s->damage.clear();
+            s->has_content = true;
+            s->content_changed = true;
+            b = nullptr;  // not released here
+        }
         if (b) {
             wl_list_remove(&s->buffer_destroy.link);
             if (wl_shm_buffer* sb = wl_shm_buffer_get(b)) {
@@ -242,6 +270,10 @@ void SurfaceDestroyed(wl_resource* r) {
         if (p->role_resource) xdg_popup_send_popup_done(p->role_resource);
     }
     if (s->pending.buffer) wl_list_remove(&s->buffer_destroy.link);
+    if (s->dma_next) {
+        DmabufRelease(d, std::move(s->dma_next_state), s->dma_next, -1);
+        if (s->dma_next_fence >= 0) close(s->dma_next_fence);
+    }
     for (wl_resource* x : {s->xdg_surface, s->role_resource, s->viewport, s->fractional}) {
         if (x) wl_resource_set_user_data(x, nullptr);
     }
@@ -859,8 +891,11 @@ bool IsLiveFrame(wl_resource* r) {
     return g_frames.count(r) != 0;
 }
 
+void InitDmabuf(Display* d);  // dmabuf.cpp
+
 void InitGlobals(Display* d) {
     wl_display* w = d->display();
+    InitDmabuf(d);
     wl_global_create(w, &wl_compositor_interface, 6, d, BindCompositor);
     wl_global_create(w, &wl_subcompositor_interface, 1, d, BindSubcompositor);
     wl_global_create(w, &xdg_wm_base_interface, xdg_wm_base_interface.version, d, BindWmBase);
