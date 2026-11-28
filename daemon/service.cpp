@@ -6,6 +6,7 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/fsuid.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -54,7 +55,7 @@ constexpr char kEnabledProperty[] = "persist.linuxcontainer.enabled";
  * (linuxcontainer.mk, with the policy): an update of the APEX newer than the
  * policy of the firmware runs no container, rather than failing on denials
  */
-constexpr int kPolicyVersion = 1;
+constexpr int kPolicyVersion = 2;
 constexpr char kPolicyVersionProperty[] = "ro.linuxcontainer.policy_version";
 /* Kills every container (the cgroups of all of them) */
 constexpr char kCgroupKill[] = "/sys/fs/cgroup/linuxcontainer/cgroup.kill";
@@ -69,16 +70,15 @@ constexpr char kDisplayProfile[] =
         "fi\n";
 
 /* PATH within the root of the container (the init INIT): links stay inside it */
-unique_fd OpenInContainer(pid_t init, const char* path, int flags, mode_t mode = 0) {
-    std::string root = "/proc/" + std::to_string(init) + "/root";
-    unique_fd root_fd(open(root.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+/* A file of the container whose root is ROOT_FD (the one its init handed over) */
+unique_fd OpenInContainer(int root_fd, const char* path, int flags, mode_t mode = 0) {
     if (root_fd < 0) return {};
     struct open_how how = {};
     how.flags = static_cast<uint64_t>(flags) | O_CLOEXEC;
     how.mode = mode;
     how.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
     return unique_fd(static_cast<int>(
-            syscall(__NR_openat2, root_fd.get(), path, &how, sizeof(how))));
+            syscall(__NR_openat2, root_fd, path, &how, sizeof(how))));
 }
 
 /*
@@ -86,7 +86,33 @@ unique_fd OpenInContainer(pid_t init, const char* path, int flags, mode_t mode =
  * (/run is our tmpfs, which its init keeps), for any of its users, and the
  * profile that points its login shells to it
  */
-unique_fd CreateDisplaySocket(pid_t init) {
+/* Whether a container has a network namespace of its own (not Android's) */
+bool OwnNetwork(const std::vector<unique_fd>& ns) {
+    struct stat theirs, ours;
+    return ns.size() > kNsNet && fstat(ns[kNsNet].get(), &theirs) == 0 &&
+           stat("/proc/self/ns/net", &ours) == 0 && theirs.st_ino != ours.st_ino;
+}
+
+/*
+ * The calling thread acting on the files of a container as one of its ids
+ * (setfsuid is per thread): what the service creates there is the container's,
+ * and its tmpfs and idmapped image take no id they do not map
+ */
+class ScopedFsId {
+  public:
+    ScopedFsId(uid_t uid, gid_t gid)
+        : old_gid_(static_cast<gid_t>(setfsgid(gid))), old_uid_(static_cast<uid_t>(setfsuid(uid))) {}
+    ~ScopedFsId() {
+        setfsuid(old_uid_);
+        setfsgid(old_gid_);
+    }
+
+  private:
+    gid_t old_gid_;
+    uid_t old_uid_;
+};
+
+unique_fd CreateDisplaySocket(int init) {
     unique_fd run = OpenInContainer(init, "/run", O_PATH | O_DIRECTORY);
     if (run < 0) {
         PLOG(WARNING) << "display: /run";
@@ -324,6 +350,28 @@ int LinuxContainerService::Owner(const std::string& name) {
     return LoadConfig(ConfigPath(name)).owner;
 }
 
+uint32_t LinuxContainerService::Idmap(const std::string& name) {
+    Config config = LoadConfig(ConfigPath(name));
+    if (config.idmap < 0) {
+        /* The first slot no other container has */
+        std::set<int> taken;
+        if (std::unique_ptr<DIR, decltype(&closedir)> d(opendir(dir_.c_str()), closedir); d) {
+            while (struct dirent* e = readdir(d.get())) {
+                std::string file = e->d_name;
+                if (file.size() <= 5 || file.compare(file.size() - 5, 5, ".conf") != 0) continue;
+                int slot = LoadConfig(dir_ + "/" + file).idmap;
+                if (slot >= 0) taken.insert(slot);
+            }
+        }
+        int slot = 0;
+        while (taken.count(slot)) slot++;
+        config.idmap = slot;
+        if (!SaveConfig(ConfigPath(name), config)) LOG(ERROR) << name << ": cannot save its idmap";
+        LOG(INFO) << name << ": host ids from " << IdmapBase(slot);
+    }
+    return IdmapBase(config.idmap);
+}
+
 bool LinuxContainerService::Visible(const std::string& name) {
     int user = CallerUser();
     return user < 0 || Owner(name) == user;
@@ -368,18 +416,21 @@ Status LinuxContainerService::start(const std::string& name) {
                      name + " is " + toString(c.state));
     SetState(name, ContainerState::STARTING);
 
+    /* From the supervisor and the init: the PID, the namespaces, the root, ready */
     int ready[2];
-    if (pipe2(ready, O_CLOEXEC) < 0) {
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ready) < 0) {
         SetState(name, ContainerState::ERROR);
-        return Error(ILinuxContainerService::ERROR_START_FAILED, "pipe failed");
+        return Error(ILinuxContainerService::ERROR_START_FAILED, "socketpair failed");
     }
     unique_fd ready_rd(ready[0]), ready_wr(ready[1]);
 
     std::string image = Image(name), mount_point = MountPoint(name);
     mkdir(MountDir().c_str(), 0700);
     Config config = LoadConfig(ConfigPath(name));
-    unique_fd cgroup = CreateCgroup(name, config.limits);
-    if (cgroup < 0) {
+    uint32_t base = Idmap(name);
+    unique_fd cgroup = CreateCgroup(name, config.limits, base);
+    unique_fd supervisor_cgroup = OpenSessionCgroup(name);
+    if (cgroup < 0 || supervisor_cgroup < 0) {
         SetState(name, ContainerState::ERROR);
         return Error(ILinuxContainerService::ERROR_START_FAILED, name + ": no cgroup");
     }
@@ -393,12 +444,16 @@ Status LinuxContainerService::start(const std::string& name) {
     std::string fd_arg = std::to_string(ready_wr.get());
     std::string init_arg = config.image_init ? "image" : "minimal";
     std::string console_arg = std::to_string(console_wr.get());
+    std::string base_arg = std::to_string(base);
+    std::string cgroup_arg = std::to_string(cgroup.get());
+    std::string net_arg = "shared";
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
                           image.data(), mount_point.data(), const_cast<char*>(name.c_str()),
-                          fd_arg.data(), init_arg.data(), console_arg.data(), nullptr};
-    pid_t pid = CloneAndExec(CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWIPC,
-                             cgroup.get(), self_exe_.c_str(), argv,
-                             {ready_wr.get(), console_wr.get()});
+                          fd_arg.data(), init_arg.data(), console_arg.data(), base_arg.data(),
+                          cgroup_arg.data(), net_arg.data(), nullptr};
+    /* The supervisor (root of Android) with the sessions: the container gets its own cgroup */
+    pid_t pid = CloneAndExec(0, supervisor_cgroup.get(), self_exe_.c_str(), argv,
+                             {ready_wr.get(), console_wr.get(), cgroup.get()});
     if (pid < 0) {
         RemoveCgroup(name);
         SetState(name, ContainerState::ERROR);
@@ -419,21 +474,46 @@ Status LinuxContainerService::start(const std::string& name) {
         free(line);
         fclose(f);
     }).detach();
-    c.init_pid = pid;
+    c.supervisor_pid = pid;
+    c.idmap_base = base;
 
-    /* The init reports once the rootfs is set up, or exits */
-    struct pollfd pfd = {ready_rd.get(), POLLIN, 0};
+    /*
+     * The supervisor reports the PID of the init (as Android sees it), the init
+     * reports once the rootfs is set up: a byte that says which init runs
+     * (InitKind). Either may exit instead.
+     */
+    auto read_ready = [&](void* buf, size_t len, size_t max_fds) {
+        struct pollfd pfd = {ready_rd.get(), POLLIN, 0};
+        if (poll(&pfd, 1, std::chrono::milliseconds(kStartTimeout).count()) <= 0) return false;
+        std::vector<int> fds = RecvFds(ready_rd.get(), buf, len, max_fds);
+        if (fds.size() != max_fds) {
+            for (int fd : fds) close(fd);
+            return false;
+        }
+        for (int fd : fds) (max_fds == 1 ? c.root : c.ns.emplace_back()).reset(fd);
+        return true;
+    };
+    pid_t init = -1;
     char ok = 0;
-    int n = poll(&pfd, 1, std::chrono::milliseconds(kStartTimeout).count());
-    /* The byte says which init runs (InitKind) */
-    if (n <= 0 || read(ready_rd.get(), &ok, 1) != 1 || ok < kInitMinimal || ok > kInitOther) {
+    c.ns.clear();
+    c.root.reset();
+    bool started = read_ready(&init, sizeof(init), kNsCount) && init > 0;
+    if (started) {
+        c.init_pid = init;
+        started = read_ready(&ok, 1, 1) && ok >= kInitMinimal && ok <= kInitOther;
+    }
+    if (!started) {
         kill(pid, SIGKILL);
+        if (init > 0) kill(init, SIGKILL);
         SetState(name, ContainerState::ERROR);
         return Error(ILinuxContainerService::ERROR_START_FAILED,
                      name + ": the container init failed (see logcat)");
     }
     c.init_kind = ok;
-    c.display = CreateDisplaySocket(pid);
+    {
+        ScopedFsId as_root(base, base);
+        c.display = CreateDisplaySocket(c.root.get());
+    }
     SetState(name, ContainerState::RUNNING);
     return Status::ok();
 }
@@ -664,22 +744,23 @@ Status LinuxContainerService::WithFiles(const std::string& name, const std::stri
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     if (!ValidUser(user))
         return Error(ILinuxContainerService::ERROR_FILE, "invalid user " + user);
-    pid_t pid;
+    unique_fd root;
+    uint32_t base;
     {
         std::lock_guard<std::mutex> l(mu_);
         Container& c = containers_[name];
         if (c.state != ContainerState::RUNNING)
             return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
-        pid = c.init_pid;
+        /* The root of the container, as its init sees it */
+        root.reset(fcntl(c.root.get(), F_DUPFD_CLOEXEC, 0));
+        base = c.idmap_base;
     }
-    /* The root of the container, as its init sees it */
-    unique_fd root(open(("/proc/" + std::to_string(pid) + "/root").c_str(),
-                        O_PATH | O_DIRECTORY | O_CLOEXEC));
     uid_t uid;
     gid_t gid;
     if (root < 0 || !LookupUser(root.get(), user, &uid, &gid))
         return Error(ILinuxContainerService::ERROR_FILE, name + ": no user " + user);
-    UserFiles files(root.get(), uid, gid);
+    /* The ids of the container are base... on the host */
+    UserFiles files(root.get(), base + uid, base + gid);
     if (!files.ok())
         return Error(ILinuxContainerService::ERROR_FILE, name + ": cannot act as " + user);
     if (int err = fn(files)) {
@@ -812,11 +893,15 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
 
     /* The pseudo-terminal lives in the devpts instance of the container */
-    std::string ptmx = "/proc/" + std::to_string(c.init_pid) + "/root/dev/pts/ptmx";
-    unique_fd master(open(ptmx.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC));
+    unique_fd master;
+    {
+        /* Its terminal is the root's of the container (as its devpts maps it) */
+        ScopedFsId as_root(c.idmap_base, c.idmap_base);
+        master = OpenInContainer(c.root.get(), "/dev/pts/ptmx", O_RDWR | O_NOCTTY);
+    }
     if (master < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED,
-                     "open " + ptmx + ": " + strerror(errno));
+                     std::string("open /dev/pts/ptmx: ") + strerror(errno));
     int unlock = 0, ptn = -1;
     if (ioctl(master.get(), TIOCSPTLCK, &unlock) < 0 || ioctl(master.get(), TIOCGPTN, &ptn) < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, "pty setup failed");
@@ -825,16 +910,26 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
     ws.ws_row = static_cast<unsigned short>(rows > 0 ? rows : 24);
     ioctl(master.get(), TIOCSWINSZ, &ws);
 
-    std::string pid_arg = std::to_string(c.init_pid), pts_arg = std::to_string(ptn);
+    /* The namespaces and the root of the container, as descriptors (net: its own only) */
+    std::string fds_arg;
+    std::vector<int> keep;
+    for (size_t i = 0; i < c.ns.size(); i++) {
+        int fd = i == kNsNet && !OwnNetwork(c.ns) ? -1 : c.ns[i].get();
+        fds_arg += std::to_string(fd) + ",";
+        if (fd >= 0) keep.push_back(fd);
+    }
+    fds_arg += std::to_string(c.root.get());
+    keep.push_back(c.root.get());
+    std::string pts_arg = std::to_string(ptn);
     std::string user_arg = user;
     std::string command_arg = command.value_or("");
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--attach"),
-                          pid_arg.data(), pts_arg.data(), user_arg.data(),
+                          fds_arg.data(), pts_arg.data(), user_arg.data(),
                           command ? command_arg.data() : nullptr, nullptr};
-    unique_fd cgroup = OpenSessionCgroup(name);
+    unique_fd cgroup = OpenAttachCgroup(name);
     if (cgroup < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, name + ": no cgroup");
-    pid_t pid = CloneAndExec(0, cgroup.get(), self_exe_.c_str(), argv, {});
+    pid_t pid = CloneAndExec(0, cgroup.get(), self_exe_.c_str(), argv, keep);
     if (pid < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED,
                      std::string("fork: ") + strerror(errno));
@@ -852,16 +947,14 @@ Status LinuxContainerService::listUsers(const std::string& name,
     if (Status s = CheckOn(); !s.isOk()) return s;
     if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
-    pid_t pid = -1;
+    unique_fd root;
     {
         std::lock_guard<std::mutex> l(mu_);
         Container& c = containers_[name];
-        if (c.state == ContainerState::RUNNING) pid = c.init_pid;
+        if (c.state == ContainerState::RUNNING) root.reset(fcntl(c.root.get(), F_DUPFD_CLOEXEC, 0));
     }
     Config config = LoadConfig(ConfigPath(name));
-    if (pid > 0) {
-        unique_fd root(open(("/proc/" + std::to_string(pid) + "/root").c_str(),
-                            O_PATH | O_DIRECTORY | O_CLOEXEC));
+    {
         if (root >= 0) {
             std::vector<std::string> seen = ListUsers(root.get());
             /* Kept for when it is stopped */
@@ -923,8 +1016,11 @@ void LinuxContainerService::Reaper() {
                 continue;
             }
             for (auto& [name, c] : containers_) {
-                if (c.init_pid != pid) continue;
+                if (c.supervisor_pid != pid) continue;
+                c.supervisor_pid = -1;
                 c.init_pid = -1;
+                c.ns.clear();
+                c.root.reset();
                 c.display.reset();
                 LOG(INFO) << name << ": init exited, status " << status;
                 RemoveCgroup(name);

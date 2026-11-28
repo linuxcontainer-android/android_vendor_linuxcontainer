@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <string>
 
@@ -28,13 +29,21 @@ bool SetupCgroupRoot();
  * manages), and "sessions", for the terminal sessions, out of that view.
  * Returns the fd of "container", for clone3(CLONE_INTO_CGROUP), or -1.
  */
-android::base::unique_fd CreateCgroup(const std::string& name, const Limits& limits);
+/* OWNER: the root of the container on the host, who gets "container" delegated */
+android::base::unique_fd CreateCgroup(const std::string& name, const Limits& limits, uid_t owner);
 
 /* Changes the limits of NAME, running or not */
 bool ApplyLimits(const std::string& name, const Limits& limits);
 
-/* The fd of the cgroup for the sessions of a running container, or -1 */
+/* The fd of the cgroup for the supervisor of a container (outside its view), or -1 */
 android::base::unique_fd OpenSessionCgroup(const std::string& name);
+
+/*
+ * The fd of the cgroup a session of a running container starts in, or -1:
+ * within the subtree of the container, where its init may move it (as
+ * pam_systemd does): init.scope of systemd, or the root of the container
+ */
+android::base::unique_fd OpenAttachCgroup(const std::string& name);
 
 /* Kills whatever is left in the cgroups of NAME and removes them */
 void RemoveCgroup(const std::string& name);

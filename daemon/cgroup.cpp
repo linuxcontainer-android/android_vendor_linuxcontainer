@@ -128,7 +128,7 @@ bool ApplyLimits(const std::string& name, const Limits& limits) {
            Write(path + "/pids.max", std::to_string(limits.pids_max));
 }
 
-unique_fd CreateCgroup(const std::string& name, const Limits& limits) {
+unique_fd CreateCgroup(const std::string& name, const Limits& limits, uid_t owner) {
     std::string path = Path(name);
     struct stat st;
     if (stat(path.c_str(), &st) == 0) RemoveCgroup(name);
@@ -137,6 +137,15 @@ unique_fd CreateCgroup(const std::string& name, const Limits& limits) {
     /* Controllers for the children: the container may delegate them (systemd) */
     Write(path + "/cgroup.subtree_control", "+memory +pids");
     if (!MakeDir(path + "/container") || !MakeDir(path + "/sessions")) return unique_fd();
+    /*
+     * Delegated to the root of the container (its init manages the subtree,
+     * as systemd does): the directory and the files that move processes and
+     * enable controllers, as cgroups(7) says
+     */
+    for (const char* f : {"", "/cgroup.procs", "/cgroup.threads", "/cgroup.subtree_control"}) {
+        if (chown((path + "/container" + f).c_str(), owner, owner) < 0)
+            PLOG(WARNING) << "cgroup: chown " << path << "/container" << f;
+    }
     unique_fd fd(open((path + "/container").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     if (fd < 0) PLOG(ERROR) << "cgroup: open " << path;
     return fd;
@@ -144,6 +153,13 @@ unique_fd CreateCgroup(const std::string& name, const Limits& limits) {
 
 unique_fd OpenSessionCgroup(const std::string& name) {
     return unique_fd(open((Path(name) + "/sessions").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+}
+
+unique_fd OpenAttachCgroup(const std::string& name) {
+    unique_fd fd(open((Path(name) + "/container/init.scope").c_str(),
+                      O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (fd >= 0) return fd;
+    return unique_fd(open((Path(name) + "/container").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
 }
 
 void RemoveCgroup(const std::string& name) {

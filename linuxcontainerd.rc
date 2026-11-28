@@ -5,7 +5,9 @@
 # the data directory of the APEX (/data/misc/apexdata/linuxcontainer.framework).
 service linuxcontainerd /apex/linuxcontainer.framework/bin/linuxcontainerd
     user root
-    group root
+    # readproc: /proc shows it the processes of the containers, which are other
+    # users (hidepid), for their id maps
+    group root readproc
     interface aidl linuxcontainer
     disabled
     oneshot

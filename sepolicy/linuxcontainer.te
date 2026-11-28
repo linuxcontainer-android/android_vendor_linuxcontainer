@@ -42,6 +42,34 @@ allow linuxcontainer self:capability {
     chown dac_override dac_read_search fowner fsetid kill setgid setuid
     setpcap net_bind_service net_raw sys_chroot audit_write sys_resource
 };
+# The same as root of the user namespace of the container (unprivileged
+# containers), where systemd also mounts (sys_admin): over the container's
+# own namespaces and files only
+allow linuxcontainer self:cap_userns {
+    chown dac_override dac_read_search fowner fsetid kill setgid setuid
+    setpcap net_bind_service net_raw sys_chroot audit_write sys_resource sys_admin
+};
+dontaudit linuxcontainer self:cap_userns { mknod setfcap net_admin sys_ptrace };
+# The sandboxing of systemd (ProtectKernelLogs=, ProtectHostname=...): mounts
+# over the files of the container's own /proc and devpts, in its own mount
+# namespace. Over /proc Android allows them to init only: systemd goes
+# without them, as it did with privileged containers.
+dontaudit linuxcontainer proc_type:file mounton;
+allow linuxcontainer proc:filesystem remount;
+allow linuxcontainer devpts:filesystem unmount;
+# ...and BPF (RestrictFileSystems=, IPAddressDeny=), which Android keeps to
+# its loader: systemd goes without
+dontaudit linuxcontainer self:bpf { map_create map_read map_write prog_load prog_run };
+# The network interfaces in sysfs (systemd, ip)
+allow linuxcontainer sysfs_net:dir r_dir_perms;
+allow linuxcontainer sysfs_net:file r_file_perms;
+r_dir_file(linuxcontainer, sysfs_apparmor)
+allow linuxcontainer sysfs_apparmor:file ioctl;
+# journald looks for the kernel log, which is Android's
+dontaudit linuxcontainer proc_kmsg:file getattr;
+# The /proc files of a session entering the container, still in the domain of
+# the service (systemctl, ps): not the containers' to look at
+dontaudit linuxcontainer linuxcontainerd:lnk_file read;
 allow linuxcontainer self:process {
     fork sigchld sigkill sigstop signull signal getsched setsched getsession
     getpgid setpgid getcap setcap setrlimit getrlimit
@@ -153,7 +181,9 @@ dontaudit linuxcontainer unlabeled:filesystem getattr;
 # Android's), the device nodes it shares with Android (/dev/null)
 dontaudit linuxcontainer { usermodehelper proc_max_map_count }:file rw_file_perms;
 dontaudit linuxcontainer self:bpf prog_load;
-dontaudit linuxcontainer self:user_namespace create;
+# User namespaces of their own (systemd: PrivateUsers=, the sandboxes of
+# browsers), within the user namespace of the container
+allow linuxcontainer self:user_namespace create;
 dontaudit linuxcontainer self:netlink_generic_socket create;
 # Requests to change addresses, routes and links may be sent: the kernel
 # refuses them anyway (no net_admin), and systemd 257 aborts when the request

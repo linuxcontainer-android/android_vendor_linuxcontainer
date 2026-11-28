@@ -6,6 +6,7 @@
  *   pids_max=N
  *   owner=ANDROID_USER (0 if missing: containers made before there were owners)
  *   users=NAME,NAME... (its users with a home, as last seen running)
+ *   idmap=SLOT (its range of host ids: IdmapBase)
  * A missing file or key means the default.
  */
 #include "config.h"
@@ -41,6 +42,9 @@ Config LoadConfig(const std::string& path) {
             config.limits.pids_max = n;
         } else if (key == "owner" && ::android::base::ParseInt(value, &n) && n >= 0) {
             config.owner = static_cast<int>(n);
+        } else if (key == "idmap" && ::android::base::ParseInt(value, &n) && n >= 0 &&
+                   n < kIdmapSlots) {
+            config.idmap = static_cast<int>(n);
         } else if (key == "users" && !value.empty()) {
             config.users = ::android::base::Split(value, ",");
         }
@@ -54,6 +58,7 @@ bool SaveConfig(const std::string& path, const Config& config) {
                        "swap_max=" + std::to_string(config.limits.swap_max) + "\n" +
                        "pids_max=" + std::to_string(config.limits.pids_max) + "\n" +
                        "owner=" + std::to_string(config.owner) + "\n" +
+                       (config.idmap >= 0 ? "idmap=" + std::to_string(config.idmap) + "\n" : "") +
                        "users=" + ::android::base::Join(config.users, ",") + "\n";
     /* Written aside and renamed: never half a file */
     std::string tmp = path + ".new";

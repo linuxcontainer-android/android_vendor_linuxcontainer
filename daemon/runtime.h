@@ -1,8 +1,27 @@
 #pragma once
 
+#include <stddef.h>
+
+#include <vector>
+
 namespace linuxcontainerd {
 
-/* linuxcontainerd --init ROOTFS HOSTNAME READY_FD: PID 1 of a container */
+/*
+ * The namespaces of a container, in the order its init hands them to the
+ * service (as descriptors: their /proc files would take ptrace rights over
+ * it) and a session enters them: its user namespace owns the others
+ */
+inline constexpr const char* kNamespaces[] = {"user", "cgroup", "ipc", "uts", "pid", "mnt", "net"};
+enum : size_t { kNsUser, kNsCgroup, kNsIpc, kNsUts, kNsPid, kNsMnt, kNsNet, kNsCount };
+constexpr size_t kMaxFds = 8;
+
+/* Receives LEN bytes into DATA with up to MAX_FDS descriptors; empty on failure */
+std::vector<int> RecvFds(int sock, void* data, size_t len, size_t max_fds);
+
+/*
+ * linuxcontainerd --init IMAGE MOUNTPOINT HOSTNAME SERVICE_FD INIT CONSOLE_FD
+ * IDMAP_BASE CGROUP_FD NETWORK: the supervisor of a container, and its PID 1
+ */
 int RunContainerInit(int argc, char** argv);
 
 /* What the init of a container is, as it reports it when ready */
@@ -14,8 +33,9 @@ enum InitKind : char {
 };
 
 /*
- * linuxcontainerd --attach INIT_PID PTS USER [COMMAND]: a login session in a
- * container, or COMMAND run by USER
+ * linuxcontainerd --attach FDS PTS USER [COMMAND]: a login session in a
+ * container, or COMMAND run by USER. FDS: its namespaces (kNamespaces, -1 for
+ * the network of Android) and its root, as descriptors, comma separated.
  */
 int RunAttach(int argc, char** argv);
 

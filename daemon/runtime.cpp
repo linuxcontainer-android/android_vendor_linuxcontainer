@@ -3,16 +3,23 @@
  * daemon (multithreaded, Binder) only clones and executes itself again: these
  * modes start single-threaded, where mounts, pivot_root and setns are safe.
  *
- *   linuxcontainerd --init IMAGE MOUNTPOINT HOSTNAME READY_FD
- *       PID 1 of a new container, cloned in new mount, PID, UTS and IPC
- *       namespaces: mounts the ext4 image of the root filesystem on
- *       MOUNTPOINT (in its own mount namespace only), sets it up, pivots into
- *       it, reports on READY_FD and reaps processes until SIGTERM.
+ *   linuxcontainerd --init IMAGE MOUNTPOINT HOSTNAME READY_FD INIT CONSOLE_FD
+ *                      IDMAP_BASE CGROUP_FD NETWORK
+ *       The supervisor of a new container (root of Android): clones its PID 1
+ *       in a new user namespace (ids 0-65535 are IDMAP_BASE... of the host)
+ *       owning new mount, PID, UTS, IPC, cgroup (and network) namespaces,
+ *       mounts the ext4 image of its root filesystem in its mount namespace,
+ *       idmapped (what a container cannot do), reports the PID on READY_FD and
+ *       waits for it. The PID 1, root of its user namespace only, sets up the
+ *       rest, pivots into the image, reports on READY_FD and reaps processes
+ *       until SIGTERM.
  *   linuxcontainerd --attach INIT_PID PTS USER
  *       Enters the namespaces of the container of INIT_PID and starts a login
  *       session for USER on /dev/pts/PTS of the container; exits with it.
  */
 #include "runtime.h"
+
+#include "config.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -23,7 +30,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/fsuid.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -36,6 +45,8 @@
 #include <android/log.h>
 #include <linux/capability.h>
 #include <linux/loop.h>
+#include <linux/mount.h>
+#include <linux/sched.h>
 
 #include <string>
 
@@ -256,15 +267,15 @@ void StartConsoleRelay(int master) {
     }
 }
 
-bool SetupRootfs(const std::string& image, const std::string& root,
-                 const std::string& hostname, bool image_init, int* console_master) {
-    /* Nothing of what follows may leak back into the namespace of Android */
-    if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return false;
-    if (!MountImage(image, root)) return false;
-
+/*
+ * The rest of the root filesystem, by the PID 1 itself, root of its user
+ * namespace: ROOT is the image the supervisor mounted (the current
+ * directory, "."), sysfs on it already
+ */
+bool SetupRootfs(const std::string& root, const std::string& hostname, bool image_init,
+                 int* console_master) {
     const unsigned long kNoExec = MS_NOSUID | MS_NODEV | MS_NOEXEC;
     MountOrLog("proc", root + "/proc", "proc", kNoExec);
-    MountOrLog("sysfs", root + "/sys", "sysfs", kNoExec | MS_RDONLY);
     /*
      * The root of the container's view is its own cgroup, under the one with
      * its limits, which it cannot see. Read-only for the minimal init, which
@@ -297,6 +308,20 @@ bool SetupRootfs(const std::string& image, const std::string& root,
     symlink("/proc/self/fd/2", (dev + "/stderr").c_str());
     MountOrLog("tmpfs", dev + "/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
     MountOrLog("tmpfs", root + "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=755");
+    /*
+     * The sandboxing of the services of systemd that mounts over the files of
+     * /proc (/proc/kmsg, /proc/sys...): Android allows such mounts to its init
+     * only, and the service would not start at all (226/NAMESPACE). The rest
+     * of their sandboxing stays. A drop-in for every service, in /run.
+     */
+    for (const char* dir : {"/run/systemd", "/run/systemd/system", "/run/systemd/system/service.d"})
+        mkdir((root + dir).c_str(), 0755);
+    WriteFile(root + "/run/systemd/system/service.d/10-linuxcontainer.conf",
+              "# Linux Container Framework: no mounts over /proc (see linuxcontainerd)\n"
+              "[Service]\n"
+              "ProtectKernelLogs=no\n"
+              "ProtectKernelTunables=no\n"
+              "ProtectHostname=no\n");
     MountOrLog("tmpfs", root + "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 
     /*
@@ -425,6 +450,8 @@ static void ExecImageInit(const std::string& init, char kind) {
         execl(init.c_str(), init.c_str(), "--log-target=console",
               "systemd.mask=systemd-networkd.service", "systemd.mask=systemd-networkd.socket",
               "systemd.mask=systemd-networkd-wait-online.service",
+              /* The DNS of the containers is the service's, on 127.0.0.53 */
+              "systemd.mask=systemd-resolved.service",
               "systemd.mask=console-getty.service", nullptr);
     } else {
         execl(init.c_str(), "init", nullptr);
@@ -432,33 +459,102 @@ static void ExecImageInit(const std::string& init, char kind) {
     Log("exec %s: %s", init.c_str(), strerror(errno));
 }
 
-int RunContainerInit(int argc, char** argv) {
-    if (argc != 8) {
-        Log("usage: --init IMAGE MOUNTPOINT HOSTNAME READY_FD minimal|image CONSOLE_FD");
-        return 2;
-    }
-    int console_fd = atoi(argv[7]);
-    const std::string image = argv[2];
-    const std::string root = argv[3];
-    const std::string hostname = argv[4];
-    int ready_fd = atoi(argv[5]);
-    const bool image_init = strcmp(argv[6], "minimal") != 0;
+namespace {
 
-    if (getpid() != 1) {
-        Log("--init must run as PID 1 of a new PID namespace");
-        return 2;
+/* Sends LEN bytes of DATA with the descriptors FDS (SCM_RIGHTS) */
+bool SendFds(int sock, const void* data, size_t len, const std::vector<int>& fds) {
+    struct iovec iov = {const_cast<void*>(data), len};
+    char control[CMSG_SPACE(sizeof(int) * kMaxFds)] = {};
+    struct msghdr msg = {};
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control;
+    msg.msg_controllen = CMSG_SPACE(sizeof(int) * fds.size());
+    struct cmsghdr* cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(int) * fds.size());
+    memcpy(CMSG_DATA(cmsg), fds.data(), sizeof(int) * fds.size());
+    return sendmsg(sock, &msg, MSG_NOSIGNAL) == static_cast<ssize_t>(len);
+}
+
+/* The ids 0-65535 of the user namespace of PID are BASE... of the host */
+bool WriteIdMaps(pid_t pid, uint32_t base) {
+    std::string map = "0 " + std::to_string(base) + " " + std::to_string(kIdmapSize) + "\n";
+    for (const char* file : {"uid_map", "gid_map"}) {
+        std::string path = "/proc/" + std::to_string(pid) + "/" + file;
+        int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
+        if (fd < 0 || write(fd, map.data(), map.size()) != static_cast<ssize_t>(map.size())) {
+            Log("%s: %s", path.c_str(), strerror(errno));
+            if (fd >= 0) close(fd);
+            return false;
+        }
+        close(fd);
     }
+    return true;
+}
+
+/*
+ * What only the root of Android can do, in the mount namespace of the new
+ * container (MNT, its user namespace USER): its image mounted on ROOT,
+ * idmapped (its files, owned by 0-65535 on disk, are the container's ids),
+ * and sysfs, which belongs to a network namespace (the container's own, NET,
+ * or Android's). The namespaces come as descriptors from the container itself:
+ * their /proc files would take ptrace rights over it.
+ */
+bool PrepareRoot(int user, int mnt, int net, const std::string& image, const std::string& root) {
+    if (setns(mnt, CLONE_NEWNS) < 0 || (net >= 0 && setns(net, CLONE_NEWNET) < 0)) {
+        Log("setns: %s", strerror(errno));
+        return false;
+    }
+    /* Copied from Android's into a namespace of a less privileged user: slaves already */
+    if (!MountOrLog(nullptr, "/", nullptr, MS_REC | MS_PRIVATE)) return false;
+    if (!MountImage(image, root)) return false;
+
+    int tree = static_cast<int>(syscall(__NR_open_tree, AT_FDCWD, root.c_str(),
+                                        OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC));
+    struct mount_attr attr = {};
+    attr.attr_set = MOUNT_ATTR_IDMAP;
+    attr.userns_fd = static_cast<__u64>(user);
+    if (tree < 0 || syscall(__NR_mount_setattr, tree, "", AT_EMPTY_PATH, &attr, sizeof(attr)) < 0) {
+        Log("idmapped mount of %s: %s", root.c_str(), strerror(errno));
+        return false;
+    }
+    if (umount2(root.c_str(), MNT_DETACH) < 0 ||
+        syscall(__NR_move_mount, tree, "", AT_FDCWD, root.c_str(), MOVE_MOUNT_F_EMPTY_PATH) < 0) {
+        Log("move the idmapped mount on %s: %s", root.c_str(), strerror(errno));
+        return false;
+    }
+    close(tree);
+    return MountOrLog("sysfs", root + "/sys", "sysfs",
+                      MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY);
+}
+
+/* The PID 1 of the container, once the supervisor is done with its root */
+[[noreturn]] void ContainerMain(const std::string& root, const std::string& hostname,
+                                int service_fd, bool image_init, int console_fd) {
     /*
-     * Born in the cgroup of the container: from here on it is the root of the
-     * cgroup tree the container sees (and mounts at /sys/fs/cgroup)
+     * Into its root while still the root of Android, whose directories lead
+     * there; then the root of its own user namespace, for good
      */
-    if (unshare(CLONE_NEWCGROUP) < 0) {
-        Log("unshare cgroup: %s", strerror(errno));
-        return 1;
+    if (chdir(root.c_str()) < 0) {
+        Log("chdir %s: %s", root.c_str(), strerror(errno));
+        _exit(1);
+    }
+    if (setgroups(0, nullptr) < 0 || setresgid(0, 0, 0) < 0 || setresuid(0, 0, 0) < 0) {
+        Log("root of the user namespace: %s", strerror(errno));
+        _exit(1);
+    }
+    /* Gone with its supervisor (set after the change of ids, which clears it) */
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    /* The system call: bionic caches the PID, which clone3() does not update */
+    if (syscall(SYS_getpid) != 1) {
+        Log("the init must run as PID 1 of a new PID namespace");
+        _exit(2);
     }
     /* The init keeps -1000: an OOM in the container kills its programs, not the container */
     int console_master = -1;
-    if (!SetupRootfs(image, root, hostname, image_init, &console_master)) return 1;
+    if (!SetupRootfs(".", hostname, image_init, &console_master)) _exit(1);
     DropHostCapabilities();
 
     /* Its stdio was the daemon's: input from nowhere, output to the console (logcat) */
@@ -471,15 +567,130 @@ int RunContainerInit(int argc, char** argv) {
     dup2(console_fd, 2);
     close(console_fd);
     if (console_master >= 0) StartConsoleRelay(console_master);
-    /* Ready: the byte says which init runs, how the service will stop it */
+    /*
+     * Ready: the byte says which init runs, how the service will stop it; its
+     * root goes with it (the service reaches the files of the container there)
+     */
     char kind = kInitMinimal;
     std::string init = image_init ? FindImageInit(&kind) : "";
     if (init.empty()) kind = kInitMinimal;
-    write(ready_fd, &kind, 1);
-    close(ready_fd);
+    int root_fd = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    SendFds(service_fd, &kind, 1, {root_fd});
+    close(root_fd);
+    close(service_fd);
     /* If the image's init cannot start, the minimal one keeps the container up */
     if (!init.empty()) ExecImageInit(init, kind);
     InitLoop();
+}
+
+}  // namespace
+
+std::vector<int> RecvFds(int sock, void* data, size_t len, size_t max_fds) {
+    struct iovec iov = {data, len};
+    char control[CMSG_SPACE(sizeof(int) * kMaxFds)] = {};
+    struct msghdr msg = {};
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control;
+    msg.msg_controllen = CMSG_SPACE(sizeof(int) * max_fds);
+    ssize_t n;
+    while ((n = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC)) < 0 && errno == EINTR) {
+    }
+    std::vector<int> fds;
+    if (n != static_cast<ssize_t>(len)) return fds;
+    for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
+        size_t count = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+        const int* p = reinterpret_cast<const int*>(CMSG_DATA(c));
+        fds.insert(fds.end(), p, p + count);
+    }
+    return fds;
+}
+
+int RunContainerInit(int argc, char** argv) {
+    if (argc != 11) {
+        Log("usage: --init IMAGE MOUNTPOINT HOSTNAME SERVICE_FD minimal|image CONSOLE_FD "
+            "IDMAP_BASE CGROUP_FD shared|own");
+        return 2;
+    }
+    const std::string image = argv[2];
+    const std::string root = argv[3];
+    const std::string hostname = argv[4];
+    int service_fd = atoi(argv[5]);
+    const bool image_init = strcmp(argv[6], "minimal") != 0;
+    int console_fd = atoi(argv[7]);
+    uint32_t base = static_cast<uint32_t>(strtoul(argv[8], nullptr, 10));
+    int cgroup_fd = atoi(argv[9]);
+    const bool own_net = strcmp(argv[10], "shared") != 0;
+    if (base < kIdmapFirst) {
+        Log("invalid idmap base %s", argv[8]);
+        return 2;
+    }
+
+    /* From the container to its supervisor: its namespaces */
+    int ns_sock[2];
+    int go[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ns_sock) < 0 ||
+        pipe2(go, O_CLOEXEC) < 0)
+        return 1;
+    struct clone_args args = {};
+    args.flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWUTS | CLONE_NEWIPC |
+                 CLONE_NEWCGROUP | CLONE_INTO_CGROUP | (own_net ? CLONE_NEWNET : 0);
+    args.exit_signal = SIGCHLD;
+    args.cgroup = static_cast<uint64_t>(cgroup_fd);
+    pid_t pid = static_cast<pid_t>(syscall(__NR_clone3, &args, sizeof(args)));
+    if (pid < 0) {
+        Log("clone: %s", strerror(errno));
+        return 1;
+    }
+    if (pid == 0) {
+        close(ns_sock[0]);
+        close(go[1]);
+        /* Its own namespace files: no rights over another process needed */
+        std::vector<int> ns;
+        for (const char* n : kNamespaces) {
+            int fd = open((std::string("/proc/self/ns/") + n).c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd < 0) _exit(1);
+            ns.push_back(fd);
+        }
+        if (!SendFds(ns_sock[1], "n", 1, ns)) _exit(1);
+        for (int fd : ns) close(fd);
+        close(ns_sock[1]);
+        char go_byte;
+        if (read(go[0], &go_byte, 1) != 1) _exit(1);
+        close(go[0]);
+        ContainerMain(root, hostname, service_fd, image_init, console_fd);
+    }
+    close(ns_sock[1]);
+    close(go[0]);
+    close(cgroup_fd);
+    close(console_fd);
+    auto fail = [&] {
+        kill(pid, SIGKILL);
+        waitpid(pid, nullptr, 0);
+        return 1;
+    };
+    char tag;
+    std::vector<int> ns = RecvFds(ns_sock[0], &tag, 1, kNsCount);
+    close(ns_sock[0]);
+    if (ns.size() != kNsCount) {
+        Log("namespaces of the container: %s", strerror(errno));
+        return fail();
+    }
+    if (!WriteIdMaps(pid, base) ||
+        !PrepareRoot(ns[kNsUser], ns[kNsMnt], own_net ? ns[kNsNet] : -1, image, root))
+        return fail();
+    /* Its PID and namespaces for the service, then it goes on (and says when it is ready) */
+    if (!SendFds(service_fd, &pid, sizeof(pid), ns) || write(go[1], "g", 1) != 1) return fail();
+    for (int fd : ns) close(fd);
+    close(go[1]);
+    close(service_fd);
+    prctl(PR_SET_NAME, "lc-supervisor");
+    int status;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 128 + WTERMSIG(status);
 }
 
 int RunExtract(int argc, char** argv) {
@@ -515,43 +726,49 @@ int RunExtract(int argc, char** argv) {
 
 int RunAttach(int argc, char** argv) {
     if (argc != 5 && argc != 6) {
-        Log("usage: --attach INIT_PID PTS USER [COMMAND]");
+        Log("usage: --attach FDS PTS USER [COMMAND]");
         return 2;
     }
-    const std::string pid = argv[2];
+    std::vector<int> fds;
+    const std::string list = argv[2];
+    for (size_t pos = 0; pos <= list.size();) {
+        size_t comma = list.find(',', pos);
+        if (comma == std::string::npos) comma = list.size();
+        fds.push_back(atoi(list.substr(pos, comma - pos).c_str()));
+        pos = comma + 1;
+    }
     const std::string pts = std::string("/dev/pts/") + argv[3];
     const std::string user = argv[4];
     const char* command = argc == 6 ? argv[5] : nullptr;
-
-    /* Open all the namespaces first: /proc changes once in the mount namespace */
-    static const char* const kNs[] = {"cgroup", "ipc", "uts", "pid", "mnt"};
-    constexpr int kNsCount = sizeof(kNs) / sizeof(kNs[0]);
-    int fds[kNsCount];
-    for (int i = 0; i < kNsCount; i++) {
-        fds[i] = open(("/proc/" + pid + "/ns/" + kNs[i]).c_str(), O_RDONLY | O_CLOEXEC);
-        if (fds[i] < 0) {
-            Log("open ns %s: %s", kNs[i], strerror(errno));
-            return 1;
-        }
+    if (fds.size() != kNsCount + 1) {
+        Log("--attach: %zu descriptors", fds.size());
+        return 2;
     }
+    int root = fds[kNsCount];
+
+    SetOomScoreAdj();
     /*
-     * setns() of the mount namespace leaves the root at the one the namespace
-     * was created with: the root of the container is the one the init pivoted
-     * into, reached through its /proc/PID/root (as nsenter -r does)
+     * Its network first, if it has its own, while the root of Android (Android's
+     * network is no namespace of the container's user); then its user
+     * namespace, which owns the others
      */
-    int root = open(("/proc/" + pid + "/root").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (root < 0) {
-        Log("open root: %s", strerror(errno));
+    if (fds[kNsNet] >= 0 && setns(fds[kNsNet], CLONE_NEWNET) < 0) {
+        Log("setns net: %s", strerror(errno));
         return 1;
     }
-    SetOomScoreAdj();
-    for (int i = 0; i < kNsCount; i++) {
+    for (size_t i = 0; i < kNsCount; i++) {
+        if (i == kNsNet || fds[i] < 0) continue;
         if (setns(fds[i], 0) < 0) {
-            Log("setns %s: %s", kNs[i], strerror(errno));
+            Log("setns %s: %s", kNamespaces[i], strerror(errno));
             return 1;
         }
         close(fds[i]);
     }
+    /*
+     * setns() of the mount namespace leaves the root at the one the namespace
+     * was created with: the root of the container is the one its init pivoted
+     * into, which the service hands over (as nsenter -r does with /proc/PID/root)
+     */
     if (fchdir(root) < 0 || chroot(".") < 0 || chdir("/") < 0) {
         Log("enter root: %s", strerror(errno));
         return 1;
@@ -573,6 +790,11 @@ int RunAttach(int argc, char** argv) {
         dup2(tty, 1);
         dup2(tty, 2);
         if (tty > 2) close(tty);
+        /* The root of the container, whatever it then becomes */
+        if (setgroups(0, nullptr) < 0 || setresgid(0, 0, 0) < 0 || setresuid(0, 0, 0) < 0) {
+            Log("root of the container: %s", strerror(errno));
+            _exit(1);
+        }
         DropHostCapabilities();
 
         /*

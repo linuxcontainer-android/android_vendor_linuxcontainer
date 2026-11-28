@@ -31,4 +31,4 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 # the APEX can need rules the device does not have, and then says so. Raise
 # it with every change of the policy an update of the APEX relies on.
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
-    ro.linuxcontainer.policy_version=1
+    ro.linuxcontainer.policy_version=2

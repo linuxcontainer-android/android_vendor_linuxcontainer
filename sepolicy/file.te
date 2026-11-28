@@ -22,3 +22,7 @@ allow linuxcontainer_file self:filesystem associate;
 # its documents provider), which run with categories of their own: like other
 # files shared with apps, they may be read and written at any level
 typeattribute linuxcontainer_file mlstrustedobject;
+
+# Whether AppArmor is on (/sys/module/apparmor): dbus-broker reads it, and
+# stops when it cannot
+type sysfs_apparmor, fs_type, sysfs_type;

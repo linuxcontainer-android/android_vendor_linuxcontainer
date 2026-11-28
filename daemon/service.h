@@ -69,7 +69,12 @@ class LinuxContainerService : public BnLinuxContainerService {
   private:
     struct Container {
         ContainerState state = ContainerState::STOPPED;
-        pid_t init_pid = -1;
+        pid_t init_pid = -1;        // its PID 1 (as Android sees it)
+        pid_t supervisor_pid = -1;  // the child of the service that waits for it
+        uint32_t idmap_base = 0;    // its ids on the host
+        /* Its namespaces (kNamespaces; net -1: Android's) and root, from its init */
+        std::vector<::android::base::unique_fd> ns;
+        ::android::base::unique_fd root;
         char init_kind = 1;  // what its init is (InitKind): how it is stopped
         ::android::base::unique_fd display;  // listening socket of its Wayland display
     };
@@ -81,6 +86,8 @@ class LinuxContainerService : public BnLinuxContainerService {
     /* Whether the caller may see the container: its owner (or root, the shell) */
     bool Visible(const std::string& name);
     int Owner(const std::string& name);
+    /* The range of host ids of a container, given one if it has none (mu_ held) */
+    uint32_t Idmap(const std::string& name);
     Status CheckPolicy();
     bool Exists(const std::string& name);
     std::string Image(const std::string& name) const;
