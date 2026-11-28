@@ -7,6 +7,19 @@ with containers instead of virtual machines: a system service
 Wayland compositor for their graphical programs), and `lcctl` for tests from
 the adb shell (debug builds).
 
+## What is where
+
+ - `apex/`: the APEX `linuxcontainer.framework`, with the service
+   (`linuxcontainerd`). It updates without a system update:
+   `adb install linuxcontainer.framework.apex` and a reboot. The keys in
+   `apex/` are development keys: a release signs with its own.
+ - `terminal/`: the Terminal app, an APK of system_ext (it updates by itself;
+   its libraries could not live in an APEX).
+ - what stays on the device, because an APEX cannot carry it: the SELinux
+   policy (`sepolicy/`), the init script (`linuxcontainerd.rc`, which runs
+   the APEX's binary) and the default permissions of the app.
+ - `lcctl`, for tests from the adb shell (debug builds).
+
 ## In a product
 
     # device.mk
@@ -31,3 +44,7 @@ It also needs, in the manifest:
  - for the GPU in the containers: a DRM render node (`/dev/dri/renderD128`)
    the containers' Mesa supports, and minigbm as the gralloc (the compositor
    wraps the programs' dmabufs in minigbm handles).
+ - for updates of the APEX: apexd able to mount APEXes of /data. With
+   userdata held directly by its filesystem (no metadata encryption device
+   below it), set `apexd.config.use_fiemap=false`, or apexd's dm-linear on
+   userdata fails with EBUSY.

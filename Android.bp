@@ -14,9 +14,13 @@ aidl_interface {
         java: {
             enabled: true,
             sdk_version: "system_current",
+            apex_available: ["//apex_available:platform", "linuxcontainer.framework"],
+            min_sdk_version: "37",
         },
         ndk: {
             enabled: true,
+            apex_available: ["//apex_available:platform", "linuxcontainer.framework"],
+            min_sdk_version: "37",
         },
         rust: {
             enabled: false,
@@ -26,7 +30,6 @@ aidl_interface {
 
 cc_defaults {
     name: "linuxcontainer_defaults",
-    system_ext_specific: true,
     cflags: [
         "-Wall",
         "-Wextra",
@@ -57,11 +60,24 @@ cc_binary {
         "daemon/service.cpp",
     ],
     shared_libs: ["libandroid"],
-    init_rc: ["linuxcontainerd.rc"],
+    // In the APEX: init starts it with linuxcontainerd.rc, from the device
+    apex_available: ["linuxcontainer.framework"],
+    min_sdk_version: "37",
+}
+
+// The init script stays on the device (system_ext): its actions run before
+// any APEX of /data could be there, and its service is the APEX's binary
+prebuilt_etc {
+    name: "linuxcontainerd.rc",
+    src: "linuxcontainerd.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
 }
 
 cc_binary {
     name: "lcctl",
     defaults: ["linuxcontainer_defaults"],
     srcs: ["lcctl/lcctl.cpp"],
+    // On the device, in the PATH of the adb shell: a tool for tests
+    system_ext_specific: true,
 }

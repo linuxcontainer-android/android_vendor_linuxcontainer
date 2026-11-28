@@ -3,11 +3,13 @@
 # BoardConfig.mk:
 #   $(call inherit-product-if-exists, vendor/linuxcontainer/linuxcontainer.mk)
 
-# The container service, the Terminal app (terminal, Files, Wayland
-# compositor), and the command line client for tests from the adb shell
+# The APEX of the container service with its init script, the Terminal app
+# (terminal, Files, Wayland compositor), and the command line client for
+# tests from the adb shell
 PRODUCT_PACKAGES += \
-    LinuxTerminal \
-    linuxcontainerd
+    linuxcontainer.framework \
+    linuxcontainerd.rc \
+    LinuxTerminal
 PRODUCT_PACKAGES_DEBUG += \
     lcctl
 

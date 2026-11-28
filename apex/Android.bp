@@ -1,0 +1,29 @@
+// The container service as an APEX, updatable without a system update. The
+// device keeps what an APEX cannot carry: the SELinux policy and the init
+// script (linuxcontainer.mk). The Terminal app is an APK of system_ext, which
+// updates by itself (its libraries could not live in an APEX: they are not
+// available to it).
+
+apex {
+    name: "linuxcontainer.framework",
+    manifest: "manifest.json",
+    key: "linuxcontainer.framework.key",
+    certificate: ":linuxcontainer.framework.certificate",
+    file_contexts: "file_contexts",
+    updatable: true,
+    min_sdk_version: "37",
+    system_ext_specific: true,
+    binaries: ["linuxcontainerd"],
+}
+
+// Development keys, as AOSP has for its APEXes: a release re-signs with its own
+apex_key {
+    name: "linuxcontainer.framework.key",
+    public_key: "linuxcontainer.framework.avbpubkey",
+    private_key: "linuxcontainer.framework.pem",
+}
+
+android_app_certificate {
+    name: "linuxcontainer.framework.certificate",
+    certificate: "linuxcontainer.framework",
+}

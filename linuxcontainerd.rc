@@ -4,7 +4,7 @@ on post-fs-data
     mkdir /data/linuxcontainer 0700 root root
     mkdir /mnt/linuxcontainer 0755 root root
 
-service linuxcontainerd /system_ext/bin/linuxcontainerd
+service linuxcontainerd /apex/linuxcontainer.framework/bin/linuxcontainerd
     class main
     user root
     group root
