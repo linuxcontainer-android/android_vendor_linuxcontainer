@@ -15,3 +15,9 @@ PRODUCT_PACKAGES_DEBUG += \
 # Off until turned on in the Terminal app (persist.linuxcontainer.enabled)
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.linuxcontainer.supported=true
+
+# The version of the SELinux policy (sepolicy/) the device has: an update of
+# the APEX can need rules the device does not have, and then says so. Raise
+# it with every change of the policy an update of the APEX relies on.
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
+    ro.linuxcontainer.policy_version=1

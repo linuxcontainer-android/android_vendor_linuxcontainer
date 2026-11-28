@@ -154,18 +154,19 @@ final class ContainersPanel {
         if (mContainers == null) return;
         mTurnOn.setEnabled(false);
         background(() -> {
-            boolean done;
+            String error = null;
             try {
                 mContainers.setEnabled(true);
-                done = true;
             } catch (Exception e) {
                 Log.w(TAG, "setEnabled", e);
-                done = false;
+                error = e.getMessage() != null ? e.getMessage() : e.toString();
             }
-            boolean on = done;
+            String failed = error;
             mActivity.runOnUiThread(() -> {
-                if (!on) {
+                if (failed != null) {
+                    /* Say why: a firmware with an older policy, for one */
                     showOff();
+                    mEmpty.setText(failed);
                     return;
                 }
                 mTurnOn.setVisibility(View.GONE);

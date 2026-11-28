@@ -9,15 +9,22 @@ the adb shell (debug builds).
 
 ## What is where
 
- - `apex/`: the APEX `linuxcontainer.framework`, with the service
-   (`linuxcontainerd`). It updates without a system update:
+ - `apex/`: the APEX `linuxcontainer.framework`, the whole framework in one
+   file: the service (`linuxcontainerd`, a lazy service: it runs while it is
+   used or a container runs) with its init script, and the Terminal app
+   (`terminal/`, built as an APK and imported, with its privapp
+   permissions). It updates without a system update:
    `adb install linuxcontainer.framework.apex` and a reboot. The keys in
-   `apex/` are development keys: a release signs with its own.
- - `terminal/`: the Terminal app, an APK of system_ext (it updates by itself;
-   its libraries could not live in an APEX).
+   `apex/` are development keys: a release signs with its own, and the
+   updates of an APEX must be signed with the key of the one on the device.
+ - its data: `/data/misc/apexdata/linuxcontainer.framework`, the data
+   directory apexd creates for the APEX (the images of the containers).
  - what stays on the device, because an APEX cannot carry it: the SELinux
-   policy (`sepolicy/`), the init script (`linuxcontainerd.rc`, which runs
-   the APEX's binary) and the default permissions of the app.
+   policy (`sepolicy/`), with its version (`ro.linuxcontainer.policy_version`:
+   an update that needs a newer policy runs no container and says so), and
+   the default permissions of the app.
+ - the containers on or off: a setting of the service, turned on in the
+   Terminal app (or `lcctl on`).
  - `lcctl`, for tests from the adb shell (debug builds).
 
 ## In a product

@@ -1,2 +1,3 @@
 ro.linuxcontainer.supported    u:object_r:linuxcontainer_prop:s0 exact bool
 persist.linuxcontainer.enabled u:object_r:linuxcontainer_prop:s0 exact bool
+ro.linuxcontainer.policy_version u:object_r:linuxcontainer_prop:s0 exact int

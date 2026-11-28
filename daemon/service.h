@@ -73,7 +73,8 @@ class LinuxContainerService : public BnLinuxContainerService {
     };
 
     Status CheckCaller();
-    Status CheckOn();  // CheckCaller, and the containers on
+    Status CheckOn();  // CheckCaller, the policy, and the containers on
+    Status CheckPolicy();
     bool Exists(const std::string& name);
     std::string Image(const std::string& name) const;
     std::string MountDir() const;
@@ -100,6 +101,7 @@ class LinuxContainerService : public BnLinuxContainerService {
     int next_session_ = 1;
     std::vector<std::shared_ptr<ILinuxContainerCallback>> callbacks_;
     std::atomic<bool> enabled_;
+    const int policy_version_;
     bool persist_ = false;  // the service kept running: containers running
 };
 

@@ -49,6 +49,13 @@ namespace {
 constexpr char kPermission[] = "linuxcontainer.permission.MANAGE_LINUX_CONTAINERS";
 /* The containers on or off: set by the service only (setEnabled) */
 constexpr char kEnabledProperty[] = "persist.linuxcontainer.enabled";
+/*
+ * The version of the policy this service needs, and the one of the device
+ * (linuxcontainer.mk, with the policy): an update of the APEX newer than the
+ * policy of the firmware runs no container, rather than failing on denials
+ */
+constexpr int kPolicyVersion = 1;
+constexpr char kPolicyVersionProperty[] = "ro.linuxcontainer.policy_version";
 /* Kills every container (the cgroups of all of them) */
 constexpr char kCgroupKill[] = "/sys/fs/cgroup/linuxcontainer/cgroup.kill";
 
@@ -184,10 +191,25 @@ pid_t CloneAndExec(unsigned long ns_flags, int cgroup_fd, const char* exe, char*
 LinuxContainerService::LinuxContainerService(std::string dir, std::string self_exe)
     : dir_(std::move(dir)),
       self_exe_(std::move(self_exe)),
-      enabled_(::android::base::GetBoolProperty(kEnabledProperty, false)) {}
+      enabled_(::android::base::GetBoolProperty(kEnabledProperty, false)),
+      policy_version_(::android::base::GetIntProperty(kPolicyVersionProperty, 0)) {
+    if (policy_version_ < kPolicyVersion)
+        LOG(ERROR) << "the policy of the device is version " << policy_version_ << ", "
+                   << kPolicyVersion << " needed: no container will run";
+}
+
+/* The policy of the device as new as this service needs */
+Status LinuxContainerService::CheckPolicy() {
+    if (policy_version_ >= kPolicyVersion) return Status::ok();
+    std::string message = "Linux containers need a firmware update: its SELinux policy is version " +
+                          std::to_string(policy_version_) + ", version " +
+                          std::to_string(kPolicyVersion) + " needed";
+    return Status::fromExceptionCodeWithMessage(EX_UNSUPPORTED_OPERATION, message.c_str());
+}
 
 Status LinuxContainerService::CheckOn() {
     if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (Status s = CheckPolicy(); !s.isOk()) return s;
     if (!enabled_)
         return Status::fromExceptionCodeWithMessage(EX_ILLEGAL_STATE, "Linux containers are off");
     return Status::ok();
@@ -205,6 +227,9 @@ Status LinuxContainerService::isEnabled(bool* enabled) {
  */
 Status LinuxContainerService::setEnabled(bool enabled) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
+    if (enabled) {
+        if (Status s = CheckPolicy(); !s.isOk()) return s;
+    }
     if (!::android::base::SetProperty(kEnabledProperty, enabled ? "true" : "false"))
         return Status::fromExceptionCodeWithMessage(EX_ILLEGAL_STATE, "cannot save the setting");
     enabled_ = enabled;
