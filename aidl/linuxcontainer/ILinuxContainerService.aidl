@@ -20,6 +20,7 @@ interface ILinuxContainerService {
     const int ERROR_EXISTS = 5;
     const int ERROR_CREATE_FAILED = 6;
     const int ERROR_FILE = 7;
+    const int ERROR_RESIZE_FAILED = 8;
 
     /** Names of the installed containers. */
     @utf8InCpp String[] listContainers();
@@ -53,6 +54,13 @@ interface ILinuxContainerService {
      * the device (it grows as files are written) and its size.
      */
     long[] getDiskUsage(@utf8InCpp String name);
+
+    /*
+     * Changes the size of the filesystem of a stopped container, larger or
+     * smaller (ERROR_RESIZE_FAILED if its files do not fit). Takes a while:
+     * the filesystem is checked first.
+     */
+    void resizeContainer(@utf8InCpp String name, long sizeBytes);
 
     /** Deletes a stopped container, with all its files. */
     void deleteContainer(@utf8InCpp String name);

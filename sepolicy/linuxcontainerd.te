@@ -103,6 +103,11 @@ allowxperm priv_app devpts:chr_file ioctl { unpriv_tty_ioctls TIOCSWINSZ };
 allow linuxcontainerd linuxcontainer_data_file:dir rw_dir_perms;
 allow linuxcontainerd linuxcontainer_data_file:file { create_file_perms rename unlink };
 allow linuxcontainerd { e2fs_exec toolbox_exec }:file rx_file_perms;
+# Resizing a container: e2fsck and resize2fs on its image
+allow linuxcontainerd fsck_exec:file rx_file_perms;
+# e2fsck is linked for the early boot too: it looks into the bootstrap
+# libraries first, and runs on the usual ones
+dontaudit linuxcontainerd system_bootstrap_lib_file:dir search;
 # mke2fs checks whether the target is mounted or a swap, through the devices
 dontaudit linuxcontainerd dev_type:{ blk_file chr_file } getattr;
 dontaudit linuxcontainerd proc_swaps:file r_file_perms;

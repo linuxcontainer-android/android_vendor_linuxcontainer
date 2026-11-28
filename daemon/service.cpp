@@ -338,6 +338,8 @@ Status LinuxContainerService::start(const std::string& name) {
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
 
     std::lock_guard<std::mutex> l(mu_);
+    if (creating_.count(name))
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is being resized");
     Container& c = containers_[name];
     if (c.state == ContainerState::RUNNING) return Status::ok();
     if (c.state != ContainerState::STOPPED && c.state != ContainerState::ERROR)
@@ -545,6 +547,70 @@ Status LinuxContainerService::getDiskUsage(const std::string& name, std::vector<
     return Status::ok();
 }
 
+/*
+ * The filesystem checked (resize2fs wants it), then made larger (the image
+ * first) or smaller (the image last). The image stays sparse.
+ */
+Status LinuxContainerService::resizeContainer(const std::string& name, int64_t sizeBytes) {
+    if (Status s = CheckOn(); !s.isOk()) return s;
+    if (!Exists(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    if (sizeBytes < kMinSize || sizeBytes > kMaxSize)
+        return Error(ILinuxContainerService::ERROR_RESIZE_FAILED, "invalid size");
+    sizeBytes &= ~int64_t{4095};
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        ContainerState state = containers_[name].state;
+        if (state != ContainerState::STOPPED && state != ContainerState::ERROR)
+            return Error(ILinuxContainerService::ERROR_INVALID_STATE,
+                         name + " is " + toString(state) + ": stop it first");
+        if (creating_.count(name))
+            return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is busy");
+        creating_.insert(name);
+    }
+    auto done = [&] {
+        std::lock_guard<std::mutex> l(mu_);
+        creating_.erase(name);
+    };
+    auto fail = [&](const std::string& msg) {
+        done();
+        return Error(ILinuxContainerService::ERROR_RESIZE_FAILED, name + ": " + msg);
+    };
+    std::string image = Image(name);
+    struct stat st;
+    if (stat(image.c_str(), &st) < 0) return fail(strerror(errno));
+    if (sizeBytes == st.st_size) {
+        done();
+        return Status::ok();
+    }
+
+    /* -p: repairs what is safe to; 1 is "errors corrected" */
+    char* const fsck[] = {const_cast<char*>("/system/bin/e2fsck"), const_cast<char*>("-f"),
+                          const_cast<char*>("-p"), image.data(), nullptr};
+    int status = RunAndWait(fsck, -1);
+    if (status != 0 && !(WIFEXITED(status) && WEXITSTATUS(status) == 1))
+        return fail("the filesystem has errors e2fsck cannot fix by itself");
+
+    std::string size = std::to_string(sizeBytes / 1024) + "K";
+    char* const resize[] = {const_cast<char*>("/system/bin/resize2fs"), image.data(), size.data(),
+                            nullptr};
+    if (sizeBytes > st.st_size) {
+        if (truncate(image.c_str(), sizeBytes) < 0) return fail(strerror(errno));
+        if (RunAndWait(resize, -1) != 0) {
+            truncate(image.c_str(), st.st_size);
+            return fail("resize2fs failed");
+        }
+    } else {
+        if (RunAndWait(resize, -1) != 0)
+            return fail("its files do not fit in " + std::to_string(sizeBytes >> 20) + " MB");
+        if (truncate(image.c_str(), sizeBytes) < 0) return fail(strerror(errno));
+    }
+    done();
+    LOG(INFO) << name << ": resized from " << (st.st_size >> 20) << " to " << (sizeBytes >> 20)
+              << " MB";
+    return Status::ok();
+}
+
 Status LinuxContainerService::deleteContainer(const std::string& name) {
     if (Status s = CheckOn(); !s.isOk()) return s;
     if (!Exists(name))
@@ -553,6 +619,8 @@ Status LinuxContainerService::deleteContainer(const std::string& name) {
     ContainerState state = containers_[name].state;
     if (state != ContainerState::STOPPED && state != ContainerState::ERROR)
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is " + toString(state));
+    if (creating_.count(name))
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is busy");
     if (unlink(Image(name).c_str()) < 0)
         return Error(ILinuxContainerService::ERROR_INVALID_STATE,
                      name + ": " + strerror(errno));

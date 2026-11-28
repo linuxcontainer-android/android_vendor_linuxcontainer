@@ -39,6 +39,7 @@ class LinuxContainerService : public BnLinuxContainerService {
                            int64_t sizeBytes) override;
     Status deleteContainer(const std::string& name) override;
     Status getDiskUsage(const std::string& name, std::vector<int64_t>* usage) override;
+    Status resizeContainer(const std::string& name, int64_t sizeBytes) override;
     Status listFiles(const std::string& name, const std::string& user, const std::string& path,
                      std::vector<::aidl::linuxcontainer::FileEntry>* entries) override;
     Status statFile(const std::string& name, const std::string& user, const std::string& path,
@@ -94,7 +95,7 @@ class LinuxContainerService : public BnLinuxContainerService {
     std::mutex mu_;
     std::map<std::string, Container> containers_;
     std::map<pid_t, int> sessions_;  // attach process -> session id
-    std::set<std::string> creating_;  // containers being created
+    std::set<std::string> creating_;  // containers being created or resized
     std::set<pid_t> helpers_;        // helpers being waited for
     std::map<pid_t, int> helper_status_;
     std::condition_variable helper_cv_;

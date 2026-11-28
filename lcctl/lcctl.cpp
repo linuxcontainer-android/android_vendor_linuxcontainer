@@ -103,6 +103,7 @@ void Usage() {
             "       lcctl shell NAME [USER]\n"
             "       lcctl create NAME SIZE_MB < ROOTFS.tar\n"
             "       lcctl delete NAME\n"
+            "       lcctl resize NAME SIZE_MB\n"
             "       lcctl config NAME [minimal|image] [MEMORY_MB SWAP_MB PIDS]\n");
 }
 
@@ -154,6 +155,8 @@ int main(int argc, char** argv) {
     if (cmd == "stop") return Check(svc->stop(name));
     if (cmd == "shell") return Shell(svc, name, argc > 3 ? argv[3] : "root");
     if (cmd == "delete") return Check(svc->deleteContainer(name));
+    if (cmd == "resize" && argc == 4)
+        return Check(svc->resizeContainer(name, strtoll(argv[3], nullptr, 10) << 20));
     if (cmd == "config") {
         ::aidl::linuxcontainer::ContainerConfig config;
         if (int r = Check(svc->getConfig(name, &config))) return r;

@@ -59,7 +59,6 @@
     <string name="created_text">Tap to set it up in a terminal</string>
     <string name="state_creating">Creating</string>
     <string name="channel_creating">Containers being created</string>
-    <string name="state_and_usage"><xliff:g id="state">%1$s</xliff:g> · <xliff:g id="used">%2$s</xliff:g> of <xliff:g id="size">%3$s</xliff:g></string>
     <string name="version">Version</string>
     <string name="download_size">Download: <xliff:g id="size">%1$s</xliff:g></string>
     <string name="download_size_unknown">Download: …</string>
@@ -99,4 +98,10 @@
     <string name="pref_containers_enabled">Linux containers on</string>
     <string name="pref_containers_enabled_summary">Turning them off stops every container</string>
     <string name="containers_unavailable">The Linux container service is not on this device.</string>
+    <string name="usage_of"><xliff:g id="used">%1$s</xliff:g> of <xliff:g id="size">%2$s</xliff:g></string>
+    <string name="disk_size">Disk size</string>
+    <string name="disk_usage">Disk usage</string>
+    <string name="state_resizing">Resizing</string>
+    <string name="disk_size_stop_first">Stop the container to change its disk size</string>
+    <string name="disk_size_too_small">At least %1$s: its files take that much</string>
 </resources>

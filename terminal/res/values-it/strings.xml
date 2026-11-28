@@ -59,7 +59,6 @@
     <string name="created_text">Tocca per prepararlo in un terminale</string>
     <string name="state_creating">Creazione</string>
     <string name="channel_creating">Container in creazione</string>
-    <string name="state_and_usage"><xliff:g id="state">%1$s</xliff:g> · <xliff:g id="used">%2$s</xliff:g> di <xliff:g id="size">%3$s</xliff:g></string>
     <string name="version">Versione</string>
     <string name="download_size">Download: <xliff:g id="size">%1$s</xliff:g></string>
     <string name="download_size_unknown">Download: …</string>
@@ -99,4 +98,10 @@
     <string name="pref_containers_enabled">Container Linux accesi</string>
     <string name="pref_containers_enabled_summary">Spegnerli ferma tutti i container</string>
     <string name="containers_unavailable">Il servizio dei container Linux non è presente su questo dispositivo.</string>
+    <string name="usage_of"><xliff:g id="used">%1$s</xliff:g> di <xliff:g id="size">%2$s</xliff:g></string>
+    <string name="disk_size">Dimensione del disco</string>
+    <string name="disk_usage">Spazio occupato</string>
+    <string name="state_resizing">Ridimensionamento</string>
+    <string name="disk_size_stop_first">Ferma il container per cambiare la dimensione del disco</string>
+    <string name="disk_size_too_small">Almeno %1$s: tanto occupano i suoi file</string>
 </resources>
