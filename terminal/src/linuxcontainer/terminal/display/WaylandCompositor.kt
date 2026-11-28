@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0
+package linuxcontainer.terminal.display
+
+import android.app.ActivityOptions
+import android.app.WindowConfiguration
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Surface
+import android.view.WindowManager
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import linuxcontainer.terminal.ContainerService
+import linuxcontainer.terminal.TerminalSettings
+
+/**
+ * The Wayland compositor of the containers (liblinuxdisplay_jni): a display
+ * for each running container, and an Android window (WaylandWindowActivity)
+ * for each of their toplevels. Runs in the :display process. The native code
+ * finds its methods by name: static methods of this class (@JvmStatic).
+ */
+object WaylandCompositor {
+    private const val TAG = "LinuxDisplay"
+    /* The caption of desktop windows (the system's) */
+    private const val CAPTION_DP = 48
+
+    init {
+        System.loadLibrary("linuxdisplay_jni")
+    }
+
+    /** A toplevel of a container program, and its window if it has one. */
+    class Toplevel(val id: Long, val container: String) {
+        var width = 0  // logical, as first mapped
+        var height = 0
+        var title = ""
+        var appId = ""
+        var icon: Bitmap? = null
+        var activity: WaylandWindowActivity? = null
+        var closing = false  // the user closed its window: the program may stay
+    }
+
+    /** The screen of the device, for the programs (wl_output). */
+    class Screen {
+        var width = 0
+        var height = 0
+        var mmWidth = 0
+        var mmHeight = 0
+        var refreshMilliHz = 0
+        var density = 1f
+        var make = ""
+        var model = ""
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    /* Main thread */
+    private val toplevels = mutableMapOf<Long, Toplevel>()
+    private var context: Context? = null
+    private val icons = AppIcons()
+    /* The icons load one at a time, on the main thread when they are there */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val iconScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val iconLoader = Dispatchers.IO.limitedParallelism(1)
+
+    fun init(context: Context) {
+        this.context = context.applicationContext
+    }
+
+    fun addDisplay(container: String, fd: Int, keymap: ByteArray, s: Screen): Boolean =
+        nativeAddDisplay(container, fd, keymap, s.density, s.width, s.height, s.mmWidth,
+                s.mmHeight, s.refreshMilliHz, s.make, s.model)
+
+    fun removeDisplay(container: String) = nativeRemoveDisplay(container)
+
+    fun toplevel(id: Long): Toplevel? = toplevels[id]
+
+    /* The icon of the program (its desktop entry in the container), for its window */
+    private fun loadIcon(t: Toplevel) {
+        val ctx = context ?: return
+        if (t.container.isEmpty() || t.appId.isEmpty()) return
+        val appId = t.appId
+        val user = TerminalSettings(ctx).user()
+        iconScope.launch {
+            val icon = withContext(iconLoader) {
+                ContainerService.get()?.let { icons.icon(it, t.container, user, appId) }
+            } ?: return@launch
+            if (appId != t.appId) return@launch
+            t.icon = icon
+            t.activity?.updateTitle()
+        }
+    }
+
+    /* The window of a toplevel: the size of its first buffer, centered */
+    fun openWindow(t: Toplevel) {
+        val ctx = context ?: return
+        val m = ctx.resources.displayMetrics
+        val screen = ctx.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        /* The program's size, with the margins and the caption of the window */
+        val frame = 2 * (WaylandWindowActivity.MARGIN_DP * m.density).roundToInt()
+        val caption = (CAPTION_DP * m.density).roundToInt()
+        val w = min((t.width * m.density).roundToInt() + frame, screen.width())
+        val h = min((t.height * m.density).roundToInt() + frame + caption, screen.height())
+        val left = screen.left + (screen.width() - w) / 2
+        val top = screen.top + max(0, (screen.height() - h) / 2)
+        val options = ActivityOptions.makeBasic().apply {
+            /* A desktop window (freeform), even when the desk is not open yet */
+            launchWindowingMode = WindowConfiguration.WINDOWING_MODE_FREEFORM
+            setLaunchBounds(Rect(left, top, left + w, top + h))
+        }
+        val intent = Intent(ctx, WaylandWindowActivity::class.java)
+            .putExtra(WaylandWindowActivity.EXTRA_ID, t.id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        try {
+            ctx.startActivity(intent, options.toBundle())
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "cannot open the window of ${t.id}", e)
+        }
+    }
+
+    /* The user closed the window: ask the program; if it stays (a question), open it again */
+    fun windowClosed(t: Toplevel) {
+        t.activity = null
+        t.closing = true
+        nativeClose(t.id)
+        main.postDelayed({
+            if (toplevels[t.id] === t && t.activity == null) {
+                t.closing = false
+                openWindow(t)
+            }
+        }, 1500)
+    }
+
+    /* From the display threads */
+
+    @JvmStatic
+    fun onToplevelMapped(container: String, id: Long, width: Int, height: Int) {
+        main.post {
+            val t = Toplevel(id, container).apply {
+                this.width = max(width, 64)
+                this.height = max(height, 64)
+            }
+            toplevels.put(id, t)?.let { old ->
+                t.title = old.title
+                t.appId = old.appId
+                t.icon = old.icon
+            }
+            Log.i(TAG, "$container: window $id ${width}x$height")
+            /* The title may come before: the container is known only now */
+            if (t.icon == null) loadIcon(t)
+            openWindow(t)
+        }
+    }
+
+    @JvmStatic
+    fun onToplevelTitle(id: Long, title: String, appId: String) {
+        main.post {
+            val t = toplevels.getOrPut(id) { Toplevel(id, "") }
+            t.title = title
+            val newApp = appId != t.appId
+            t.appId = appId
+            t.activity?.updateTitle()
+            if (newApp) loadIcon(t)
+        }
+    }
+
+    /* A program locks the pointer: its window captures it (deltas only) */
+    @JvmStatic
+    fun onPointerCapture(id: Long, capture: Boolean) {
+        main.post { toplevels[id]?.activity?.setPointerCaptured(capture) }
+    }
+
+    @JvmStatic
+    fun onToplevelUnmapped(id: Long) {
+        main.post { toplevels.remove(id)?.activity?.closedByProgram() }
+    }
+
+    @JvmStatic external fun nativeAddDisplay(container: String, fd: Int, keymap: ByteArray,
+            density: Float, width: Int, height: Int, mmWidth: Int, mmHeight: Int,
+            refreshMilliHz: Int, make: String, model: String): Boolean
+
+    @JvmStatic external fun nativeRemoveDisplay(container: String)
+
+    @JvmStatic external fun nativeSetWindow(id: Long, surface: Surface?, width: Int, height: Int,
+            density: Float)
+
+    @JvmStatic external fun nativeFocus(id: Long, focused: Boolean)
+
+    @JvmStatic external fun nativeSetBackground(id: Long, argb: Int)
+
+    @JvmStatic external fun nativeClose(id: Long)
+
+    @JvmStatic external fun nativePointer(id: Long, action: Int, x: Float, y: Float, buttons: Int,
+            vscroll: Float, hscroll: Float, time: Long)
+
+    @JvmStatic external fun nativeTouch(id: Long, action: Int, pointer: Int, x: Float, y: Float,
+            time: Long)
+
+    @JvmStatic external fun nativeKey(id: Long, code: Int, down: Boolean, time: Long)
+
+    @JvmStatic external fun nativeRelative(id: Long, dx: Float, dy: Float, buttons: Int, time: Long)
+
+    @JvmStatic external fun nativeCaptureLost(id: Long)
+}
