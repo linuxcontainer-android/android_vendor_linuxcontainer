@@ -61,7 +61,11 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         return true;
     }
 
-    /* Document ids: CONTAINER:/absolute/path */
+    /*
+     * Document ids: CONTAINER/USER:/absolute/path, a root for each user of a
+     * container with a home; the files as that user sees them. CONTAINER
+     * alone (ids from before the users) is the user of the settings.
+     */
 
     private static String docId(String container, String path) {
         return container + ":" + path;
@@ -90,8 +94,24 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         return new TerminalSettings(getContext()).user();
     }
 
-    private String home() {
-        return "/home/" + user();
+    private static String rootOf(String container, String user) {
+        return container + "/" + user;
+    }
+
+    /* The container of a root */
+    private static String nameOf(String root) {
+        int slash = root.indexOf('/');
+        return slash < 0 ? root : root.substring(0, slash);
+    }
+
+    /* The user of a root */
+    private String userOf(String root) {
+        int slash = root.indexOf('/');
+        return slash < 0 ? user() : root.substring(slash + 1);
+    }
+
+    private String homeOf(String root) {
+        return "/home/" + userOf(root);
     }
 
     private ILinuxContainerService service() throws FileNotFoundException {
@@ -100,8 +120,9 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         return service;
     }
 
-    /* The service, with the container running */
-    private ILinuxContainerService running(String container) throws FileNotFoundException {
+    /* The service, with the container of ROOT running */
+    private ILinuxContainerService running(String root) throws FileNotFoundException {
+        String container = nameOf(root);
         ILinuxContainerService service = service();
         try {
             if (service.getState(container) != ContainerState.RUNNING) service.start(container);
@@ -125,14 +146,21 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         if (service == null) return cursor;
         try {
             for (String name : service.listContainers()) {
-                cursor.newRow()
-                        .add(Root.COLUMN_ROOT_ID, name)
-                        .add(Root.COLUMN_DOCUMENT_ID, docId(name, home()))
-                        .add(Root.COLUMN_TITLE, name)
-                        .add(Root.COLUMN_SUMMARY, getContext().getString(R.string.files_summary))
-                        .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
-                        .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE
-                                | Root.FLAG_SUPPORTS_IS_CHILD | Root.FLAG_LOCAL_ONLY);
+                /* Its users with a home (as last seen running); the one of the settings first */
+                java.util.List<String> users = new java.util.ArrayList<>();
+                users.add(user());
+                for (String u : service.listUsers(name)) if (!users.contains(u)) users.add(u);
+                for (String u : users) {
+                    String root = rootOf(name, u);
+                    cursor.newRow()
+                            .add(Root.COLUMN_ROOT_ID, root)
+                            .add(Root.COLUMN_DOCUMENT_ID, docId(root, homeOf(root)))
+                            .add(Root.COLUMN_TITLE, name)
+                            .add(Root.COLUMN_SUMMARY, u)
+                            .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
+                            .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE
+                                    | Root.FLAG_SUPPORTS_IS_CHILD | Root.FLAG_LOCAL_ONLY);
+                }
             }
         } catch (Exception e) {
             Log.w(TAG, "roots", e);
@@ -147,7 +175,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String path = pathOf(documentId);
         MatrixCursor cursor = new MatrixCursor(projection != null ? projection : DOCUMENT_COLUMNS);
         try {
-            FileEntry e = running(container).statFile(container, user(), path);
+            FileEntry e = running(container).statFile(nameOf(container), userOf(container), path);
             addRow(cursor, container, path, e);
         } catch (FileNotFoundException e) {
             throw e;
@@ -164,7 +192,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String path = pathOf(parentDocumentId);
         MatrixCursor cursor = new MatrixCursor(projection != null ? projection : DOCUMENT_COLUMNS);
         try {
-            for (FileEntry e : running(container).listFiles(container, user(), path)) {
+            for (FileEntry e : running(container).listFiles(nameOf(container), userOf(container), path)) {
                 addRow(cursor, container, ("/".equals(path) ? "" : path) + "/" + e.name, e);
             }
         } catch (FileNotFoundException e) {
@@ -181,11 +209,11 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         int flags = 0;
         if (e.directory && e.writable) flags |= Document.FLAG_DIR_SUPPORTS_CREATE;
         if (!e.directory && e.writable) flags |= Document.FLAG_SUPPORTS_WRITE;
-        if (e.writable && !home().equals(path)) {
+        if (e.writable && !homeOf(container).equals(path)) {
             flags |= Document.FLAG_SUPPORTS_DELETE | Document.FLAG_SUPPORTS_RENAME;
         }
         String name = e.name;
-        if (home().equals(path)) name = container;
+        if (homeOf(container).equals(path)) name = nameOf(container) + " · " + userOf(container);
         cursor.newRow()
                 .add(Document.COLUMN_DOCUMENT_ID, docId(container, path))
                 .add(Document.COLUMN_DISPLAY_NAME, name)
@@ -210,7 +238,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String container = containerOf(documentId);
         String path = pathOf(documentId);
         try {
-            FileEntry e = running(container).statFile(container, user(), path);
+            FileEntry e = running(container).statFile(nameOf(container), userOf(container), path);
             return e.directory ? Document.MIME_TYPE_DIR : mimeOf(e.name);
         } catch (FileNotFoundException e) {
             throw e;
@@ -238,7 +266,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String path = pathOf(documentId);
         ParcelFileDescriptor file;
         try {
-            file = running(container).openFile(container, user(), path, mode);
+            file = running(container).openFile(nameOf(container), userOf(container), path, mode);
         } catch (FileNotFoundException e) {
             throw e;
         } catch (Exception e) {
@@ -316,7 +344,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
             String name = i == 0 ? base : numbered(base, i, directory);
             String path = ("/".equals(parent) ? "" : parent) + "/" + name;
             try {
-                service.createFile(container, user(), path, directory);
+                service.createFile(nameOf(container), userOf(container), path, directory);
                 notifyChildren(parentDocumentId);
                 return docId(container, path);
             } catch (android.os.ServiceSpecificException e) {
@@ -341,7 +369,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String container = containerOf(documentId);
         String path = pathOf(documentId);
         try {
-            running(container).deleteFile(container, user(), path);
+            running(container).deleteFile(nameOf(container), userOf(container), path);
         } catch (FileNotFoundException e) {
             throw e;
         } catch (Exception e) {
@@ -358,7 +386,7 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
         String parent = parentOf(path);
         String to = ("/".equals(parent) ? "" : parent) + "/" + displayName.replace('/', '_');
         try {
-            running(container).renameFile(container, user(), path, to);
+            running(container).renameFile(nameOf(container), userOf(container), path, to);
         } catch (FileNotFoundException e) {
             throw e;
         } catch (Exception e) {

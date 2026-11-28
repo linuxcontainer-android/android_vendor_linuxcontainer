@@ -4,6 +4,8 @@
  *   memory_max=BYTES
  *   swap_max=BYTES
  *   pids_max=N
+ *   owner=ANDROID_USER (0 if missing: containers made before there were owners)
+ *   users=NAME,NAME... (its users with a home, as last seen running)
  * A missing file or key means the default.
  */
 #include "config.h"
@@ -37,6 +39,10 @@ Config LoadConfig(const std::string& path) {
             config.limits.swap_max = n;
         } else if (key == "pids_max" && ::android::base::ParseInt(value, &n) && n > 0) {
             config.limits.pids_max = n;
+        } else if (key == "owner" && ::android::base::ParseInt(value, &n) && n >= 0) {
+            config.owner = static_cast<int>(n);
+        } else if (key == "users" && !value.empty()) {
+            config.users = ::android::base::Split(value, ",");
         }
     }
     return config;
@@ -46,7 +52,9 @@ bool SaveConfig(const std::string& path, const Config& config) {
     std::string text = std::string("init=") + (config.image_init ? "image" : "minimal") + "\n" +
                        "memory_max=" + std::to_string(config.limits.memory_max) + "\n" +
                        "swap_max=" + std::to_string(config.limits.swap_max) + "\n" +
-                       "pids_max=" + std::to_string(config.limits.pids_max) + "\n";
+                       "pids_max=" + std::to_string(config.limits.pids_max) + "\n" +
+                       "owner=" + std::to_string(config.owner) + "\n" +
+                       "users=" + ::android::base::Join(config.users, ",") + "\n";
     /* Written aside and renamed: never half a file */
     std::string tmp = path + ".new";
     if (!::android::base::WriteStringToFile(text, tmp, 0600, getuid(), getgid()) ||

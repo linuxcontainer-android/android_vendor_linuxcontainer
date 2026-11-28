@@ -293,19 +293,40 @@ void LinuxContainerService::SetState(const std::string& name, ContainerState sta
         persist_ = active;
         AServiceManager_forceLazyServicesPersist(active);
     }
-    Notify([&](const std::shared_ptr<ILinuxContainerCallback>& cb) { cb->onStateChanged(name, state); });
+    Notify([&](const std::shared_ptr<ILinuxContainerCallback>& cb) { cb->onStateChanged(name, state); },
+           Owner(name));
 }
 
 void LinuxContainerService::Notify(
-        const std::function<void(const std::shared_ptr<ILinuxContainerCallback>&)>& fn) {
+        const std::function<void(const std::shared_ptr<ILinuxContainerCallback>&)>& fn,
+        int owner) {
     for (auto it = callbacks_.begin(); it != callbacks_.end();) {
-        if (!AIBinder_isAlive((*it)->asBinder().get())) {
+        if (!AIBinder_isAlive(it->callback->asBinder().get())) {
             it = callbacks_.erase(it);
             continue;
         }
-        fn(*it);
+        if (owner < 0 || it->user < 0 || it->user == owner) fn(it->callback);
         ++it;
     }
+}
+
+/*
+ * Containers belong to the Android user who creates them, as apps do: the
+ * others do not see them. Root and the shell (lcctl) see all.
+ */
+int LinuxContainerService::CallerUser() {
+    uid_t uid = AIBinder_getCallingUid();
+    if (uid == AID_ROOT || uid == AID_SHELL) return -1;
+    return static_cast<int>(uid / AID_USER_OFFSET);
+}
+
+int LinuxContainerService::Owner(const std::string& name) {
+    return LoadConfig(ConfigPath(name)).owner;
+}
+
+bool LinuxContainerService::Visible(const std::string& name) {
+    int user = CallerUser();
+    return user < 0 || Owner(name) == user;
 }
 
 Status LinuxContainerService::listContainers(std::vector<std::string>* names) {
@@ -318,14 +339,14 @@ Status LinuxContainerService::listContainers(std::vector<std::string>* names) {
         std::string file = e->d_name;
         if (file.size() <= 4 || file.compare(file.size() - 4, 4, ".img") != 0) continue;
         std::string name = file.substr(0, file.size() - 4);
-        if (Exists(name)) names->push_back(name);
+        if (Exists(name) && Visible(name)) names->push_back(name);
     }
     return Status::ok();
 }
 
 Status LinuxContainerService::getState(const std::string& name, ContainerState* state) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     std::lock_guard<std::mutex> l(mu_);
     *state = containers_[name].state;
@@ -334,7 +355,7 @@ Status LinuxContainerService::getState(const std::string& name, ContainerState* 
 
 Status LinuxContainerService::start(const std::string& name) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
 
     std::lock_guard<std::mutex> l(mu_);
@@ -419,7 +440,7 @@ Status LinuxContainerService::start(const std::string& name) {
 
 Status LinuxContainerService::openDisplay(const std::string& name, ScopedFileDescriptor* fd) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     std::lock_guard<std::mutex> l(mu_);
     Container& c = containers_[name];
@@ -435,7 +456,7 @@ Status LinuxContainerService::openDisplay(const std::string& name, ScopedFileDes
 
 Status LinuxContainerService::stop(const std::string& name) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
 
     pid_t pid;
@@ -528,8 +549,14 @@ Status LinuxContainerService::createContainer(const std::string& name,
     rmdir(mount_point.c_str());
     if (status != 0) return fail("extracting the root filesystem failed (see logcat)");
 
-    if (rename(tmp.c_str(), Image(name).c_str()) < 0)
+    /* Its owner: the Android user creating it (the first one for root and the shell) */
+    Config config = LoadConfig(ConfigPath(name));
+    config.owner = std::max(CallerUser(), 0);
+    if (!SaveConfig(ConfigPath(name), config)) return fail("cannot save its settings");
+    if (rename(tmp.c_str(), Image(name).c_str()) < 0) {
+        unlink(ConfigPath(name).c_str());
         return fail(std::string("rename: ") + strerror(errno));
+    }
     done();
     LOG(INFO) << name << ": created";
     return Status::ok();
@@ -537,7 +564,7 @@ Status LinuxContainerService::createContainer(const std::string& name,
 
 Status LinuxContainerService::getDiskUsage(const std::string& name, std::vector<int64_t>* usage) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     struct stat st;
     if (stat(Image(name).c_str(), &st) < 0)
@@ -553,7 +580,7 @@ Status LinuxContainerService::getDiskUsage(const std::string& name, std::vector<
  */
 Status LinuxContainerService::resizeContainer(const std::string& name, int64_t sizeBytes) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     if (sizeBytes < kMinSize || sizeBytes > kMaxSize)
         return Error(ILinuxContainerService::ERROR_RESIZE_FAILED, "invalid size");
@@ -613,7 +640,7 @@ Status LinuxContainerService::resizeContainer(const std::string& name, int64_t s
 
 Status LinuxContainerService::deleteContainer(const std::string& name) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     std::lock_guard<std::mutex> l(mu_);
     ContainerState state = containers_[name].state;
@@ -633,7 +660,7 @@ Status LinuxContainerService::deleteContainer(const std::string& name) {
 Status LinuxContainerService::WithFiles(const std::string& name, const std::string& user,
                                         const std::function<int(UserFiles&)>& fn) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     if (!ValidUser(user))
         return Error(ILinuxContainerService::ERROR_FILE, "invalid user " + user);
@@ -735,7 +762,7 @@ Status LinuxContainerService::renameFile(const std::string& name, const std::str
 Status LinuxContainerService::getConfig(
         const std::string& name, ::aidl::linuxcontainer::ContainerConfig* out) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     Config config = LoadConfig(ConfigPath(name));
     out->imageInit = config.image_init;
@@ -748,7 +775,7 @@ Status LinuxContainerService::getConfig(
 Status LinuxContainerService::setConfig(
         const std::string& name, const ::aidl::linuxcontainer::ContainerConfig& in) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     Limits all = DefaultLimits();
     /* All the RAM is the most: DefaultLimits is 40% of it */
@@ -756,7 +783,7 @@ Status LinuxContainerService::setConfig(
     if (in.memoryMaxBytes < kMinMemory || in.memoryMaxBytes > ram || in.swapMaxBytes < 0 ||
         in.swapMaxBytes > ram || in.pidsMax < kMinPids)
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": invalid limits");
-    Config config;
+    Config config = LoadConfig(ConfigPath(name));  // its owner and users stay
     config.image_init = in.imageInit;
     config.limits = Limits{in.memoryMaxBytes, in.swapMaxBytes, in.pidsMax};
     if (!SaveConfig(ConfigPath(name), config))
@@ -774,7 +801,7 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
                                            int32_t cols, int32_t rows,
                                            TerminalSession* session) {
     if (Status s = CheckOn(); !s.isOk()) return s;
-    if (!Exists(name))
+    if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
     if (!ValidUser(user))
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, "invalid user " + user);
@@ -820,10 +847,38 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
     return Status::ok();
 }
 
+Status LinuxContainerService::listUsers(const std::string& name,
+                                         std::vector<std::string>* users) {
+    if (Status s = CheckOn(); !s.isOk()) return s;
+    if (!Exists(name) || !Visible(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    pid_t pid = -1;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        Container& c = containers_[name];
+        if (c.state == ContainerState::RUNNING) pid = c.init_pid;
+    }
+    Config config = LoadConfig(ConfigPath(name));
+    if (pid > 0) {
+        unique_fd root(open(("/proc/" + std::to_string(pid) + "/root").c_str(),
+                            O_PATH | O_DIRECTORY | O_CLOEXEC));
+        if (root >= 0) {
+            std::vector<std::string> seen = ListUsers(root.get());
+            /* Kept for when it is stopped */
+            if (seen != config.users) {
+                config.users = seen;
+                SaveConfig(ConfigPath(name), config);
+            }
+        }
+    }
+    *users = config.users;
+    return Status::ok();
+}
+
 Status LinuxContainerService::registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     std::lock_guard<std::mutex> l(mu_);
-    callbacks_.push_back(callback);
+    callbacks_.push_back({callback, CallerUser()});
     return Status::ok();
 }
 
@@ -831,8 +886,8 @@ Status LinuxContainerService::unregisterCallback(const std::shared_ptr<ILinuxCon
     if (Status s = CheckCaller(); !s.isOk()) return s;
     std::lock_guard<std::mutex> l(mu_);
     ndk::SpAIBinder binder = callback->asBinder();
-    std::erase_if(callbacks_, [&](const std::shared_ptr<ILinuxContainerCallback>& cb) {
-        return cb->asBinder().get() == binder.get();
+    std::erase_if(callbacks_, [&](const Listener& l) {
+        return l.callback->asBinder().get() == binder.get();
     });
     return Status::ok();
 }

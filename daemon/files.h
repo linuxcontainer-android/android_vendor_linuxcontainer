@@ -22,6 +22,9 @@ struct FileInfo {
 /* uid and gid of USER in the container whose root is ROOT_FD (its /etc/passwd) */
 bool LookupUser(int root_fd, const std::string& user, uid_t* uid, gid_t* gid);
 
+/* The users of a container with a home in /home (its /etc/passwd), by uid */
+std::vector<std::string> ListUsers(int root_fd);
+
 /*
  * The files of a container, seen by one of its users: paths are absolute in
  * the container, resolved within its root (ROOT_FD, the /proc/PID/root of its

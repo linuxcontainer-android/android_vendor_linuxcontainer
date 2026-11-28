@@ -106,6 +106,12 @@ interface ILinuxContainerService {
      */
     ParcelFileDescriptor openDisplay(@utf8InCpp String name);
 
+    /*
+     * The users of a container with a home in /home, by uid: read from it
+     * while it runs, as last seen otherwise (empty if never seen running).
+     */
+    @utf8InCpp String[] listUsers(@utf8InCpp String name);
+
     void registerCallback(ILinuxContainerCallback callback);
     void unregisterCallback(ILinuxContainerCallback callback);
 

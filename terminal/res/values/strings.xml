@@ -51,7 +51,6 @@
     <string name="swap_limit">Swap limit</string>
     <string name="pids_limit">Most processes</string>
     <string name="restart_for_init">The new init applies when the container starts again.</string>
-    <string name="files_summary">Linux container</string>
     <string name="distribution">Distribution</string>
     <string name="downloading_short">Downloading…</string>
     <string name="channel_created">New containers</string>

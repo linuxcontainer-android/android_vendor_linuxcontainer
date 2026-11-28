@@ -9,6 +9,8 @@
  */
 #include "files.h"
 
+#include <algorithm>
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -79,14 +81,40 @@ int DeleteAt(int dir_fd, const std::string& name) {
 
 }  // namespace
 
-bool LookupUser(int root_fd, const std::string& user, uid_t* uid, gid_t* gid) {
+namespace {
+
+/* The /etc/passwd of a container, empty if it has none */
+std::string ReadPasswd(int root_fd) {
     int fd = OpenInRoot(root_fd, "/etc/passwd", O_RDONLY);
-    if (fd < 0) return false;
+    if (fd < 0) return "";
     std::string text;
     char buf[4096];
     ssize_t n;
     while ((n = read(fd, buf, sizeof(buf))) > 0 && text.size() < (1 << 20)) text.append(buf, n);
     close(fd);
+    return text;
+}
+
+}  // namespace
+
+std::vector<std::string> ListUsers(int root_fd) {
+    std::vector<std::pair<uid_t, std::string>> users;
+    for (const std::string& line : ::android::base::Split(ReadPasswd(root_fd), "\n")) {
+        std::vector<std::string> f = ::android::base::Split(line, ":");
+        uid_t uid;
+        if (f.size() >= 6 && ::android::base::ParseUint(f[2], &uid) && uid >= 1000 &&
+            uid < 60000 && f[5].starts_with("/home/"))
+            users.emplace_back(uid, f[0]);
+    }
+    std::sort(users.begin(), users.end());
+    std::vector<std::string> names;
+    for (auto& [uid, name] : users) names.push_back(name);
+    return names;
+}
+
+bool LookupUser(int root_fd, const std::string& user, uid_t* uid, gid_t* gid) {
+    std::string text = ReadPasswd(root_fd);
+    if (text.empty()) return false;
     for (const std::string& line : ::android::base::Split(text, "\n")) {
         std::vector<std::string> f = ::android::base::Split(line, ":");
         if (f.size() >= 4 && f[0] == user && ::android::base::ParseUint(f[2], uid) &&

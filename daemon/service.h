@@ -60,6 +60,7 @@ class LinuxContainerService : public BnLinuxContainerService {
                         const std::optional<std::string>& command, int32_t cols,
                         int32_t rows, TerminalSession* session) override;
     Status openDisplay(const std::string& name, ::ndk::ScopedFileDescriptor* fd) override;
+    Status listUsers(const std::string& name, std::vector<std::string>* users) override;
     Status registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
     Status unregisterCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
     Status isEnabled(bool* enabled) override;
@@ -75,6 +76,11 @@ class LinuxContainerService : public BnLinuxContainerService {
 
     Status CheckCaller();
     Status CheckOn();  // CheckCaller, the policy, and the containers on
+    /* The Android user of the caller; -1 for root and the shell, who see all */
+    static int CallerUser();
+    /* Whether the caller may see the container: its owner (or root, the shell) */
+    bool Visible(const std::string& name);
+    int Owner(const std::string& name);
     Status CheckPolicy();
     bool Exists(const std::string& name);
     std::string Image(const std::string& name) const;
@@ -82,7 +88,9 @@ class LinuxContainerService : public BnLinuxContainerService {
     std::string MountPoint(const std::string& name) const;
     std::string ConfigPath(const std::string& name) const;
     void SetState(const std::string& name, ContainerState state);  // mu_ held
-    void Notify(const std::function<void(const std::shared_ptr<ILinuxContainerCallback>&)>& fn);
+    /* To the callbacks of OWNER (and of those who see all); -1: to all */
+    void Notify(const std::function<void(const std::shared_ptr<ILinuxContainerCallback>&)>& fn,
+                int owner = -1);
     void Reaper();
     /* Runs FN on the files of a running container, as USER; FN returns 0 or an errno */
     Status WithFiles(const std::string& name, const std::string& user,
@@ -100,7 +108,11 @@ class LinuxContainerService : public BnLinuxContainerService {
     std::map<pid_t, int> helper_status_;
     std::condition_variable helper_cv_;
     int next_session_ = 1;
-    std::vector<std::shared_ptr<ILinuxContainerCallback>> callbacks_;
+    struct Listener {
+        std::shared_ptr<ILinuxContainerCallback> callback;
+        int user;  // its Android user, -1: all
+    };
+    std::vector<Listener> callbacks_;
     std::atomic<bool> enabled_;
     const int policy_version_;
     bool persist_ = false;  // the service kept running: containers running
