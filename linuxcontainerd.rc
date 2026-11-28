@@ -1,20 +1,11 @@
-# Linux Container Framework: the container service, on while
-# persist.linuxcontainer.enabled is true (Settings, developer options)
-on post-fs-data
-    mkdir /data/linuxcontainer 0700 root root
-    mkdir /mnt/linuxcontainer 0755 root root
-
+# Linux Container Framework: the container service, a lazy service.
+# servicemanager has init start it when someone looks for "linuxcontainer";
+# it ends when no one uses it and no container runs. Whether the containers
+# are on is its own setting (persist.linuxcontainer.enabled). Its data is in
+# the data directory of the APEX (/data/misc/apexdata/linuxcontainer.framework).
 service linuxcontainerd /apex/linuxcontainer.framework/bin/linuxcontainerd
-    class main
     user root
     group root
+    interface aidl linuxcontainer
     disabled
-
-on property:persist.linuxcontainer.enabled=true
-    start linuxcontainerd
-
-# The containers live in cgroups of their own, outside the service: killing
-# the service leaves them, the parent cgroup kills them all
-on property:persist.linuxcontainer.enabled=false
-    stop linuxcontainerd
-    write /sys/fs/cgroup/linuxcontainer/cgroup.kill 1
+    oneshot

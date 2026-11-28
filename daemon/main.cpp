@@ -1,12 +1,15 @@
 /*
  * linuxcontainerd: the Linux container service (ILinuxContainerService,
- * "linuxcontainer" in servicemanager). The same binary is the PID 1 of each
- * container (--init) and the entry point of terminal sessions (--attach).
+ * "linuxcontainer" in servicemanager), a lazy service: servicemanager has
+ * init start it when someone looks for it, and it ends when no one uses it
+ * and no container runs. The same binary is the PID 1 of each container
+ * (--init) and the entry point of terminal sessions (--attach).
  */
 #include <limits.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <android-base/logging.h>
@@ -21,7 +24,8 @@
 namespace {
 
 constexpr char kServiceName[] = "linuxcontainer";
-constexpr char kDefaultDir[] = "/data/linuxcontainer";
+/* The data directory of the APEX: apexd creates it, the policy labels it */
+constexpr char kDefaultDir[] = "/data/misc/apexdata/linuxcontainer.framework";
 
 }  // namespace
 
@@ -50,13 +54,16 @@ int main(int argc, char** argv) {
     const char* dir = getenv("LINUXCONTAINER_DIR");
     auto service = ndk::SharedRefBase::make<linuxcontainerd::LinuxContainerService>(
             dir ? dir : kDefaultDir, exe);
+    /* The images are the service's only: apexd creates the directory open to system */
+    if (chmod(dir ? dir : kDefaultDir, 0700) != 0) PLOG(WARNING) << "chmod " << (dir ? dir : kDefaultDir);
     if (!linuxcontainerd::SetupCgroupRoot()) LOG(FATAL) << "no cgroups for the containers";
     service->StartReaper();
     linuxcontainerd::StartDnsProxy();
 
     ABinderProcess_setThreadPoolMaxThreadCount(4);
-    binder_exception_t status = AServiceManager_addService(service->asBinder().get(), kServiceName);
-    if (status != EX_NONE) LOG(FATAL) << "addService failed: " << status;
+    binder_status_t status =
+            AServiceManager_registerLazyService(service->asBinder().get(), kServiceName);
+    if (status != STATUS_OK) LOG(FATAL) << "registerLazyService failed: " << status;
     LOG(INFO) << "running, containers in " << (dir ? dir : kDefaultDir);
 
     ABinderProcess_startThreadPool();

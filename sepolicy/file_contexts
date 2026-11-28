@@ -1,2 +1,4 @@
-/data/linuxcontainer(/.*)?              u:object_r:linuxcontainer_data_file:s0
-/mnt/linuxcontainer(/.*)?               u:object_r:linuxcontainer_mnt_file:s0
+# The data directory of the APEX: the images of the containers, and the
+# mount points of the images (mnt, in the containers' own mount namespaces)
+/data/misc/apexdata/linuxcontainer\.framework(/.*)?      u:object_r:linuxcontainer_data_file:s0
+/data/misc/apexdata/linuxcontainer\.framework/mnt(/.*)?  u:object_r:linuxcontainer_mnt_file:s0

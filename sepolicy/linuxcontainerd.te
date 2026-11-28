@@ -13,6 +13,8 @@ binder_use(linuxcontainerd)
 add_service(linuxcontainerd, linuxcontainer_service)
 allow linuxcontainerd { permission_service activity_service }:service_manager find;
 binder_call(linuxcontainerd, system_server)
+# A lazy service: servicemanager tells it when its clients come and go
+binder_call(servicemanager, linuxcontainerd)
 
 # --init and --attach: the daemon executes itself
 allow linuxcontainerd linuxcontainerd_exec:file execute_no_trans;
@@ -109,6 +111,11 @@ dontaudit linuxcontainerd proc_swaps:file r_file_perms;
 dontaudit linuxcontainerd linuxcontainer_data_file:file ioctl;
 dontaudit linuxcontainerd sysfs_fs_ext4_features:dir search;
 allow linuxcontainerd linuxcontainer_mnt_file:dir rmdir;
+# The data directory: apexd creates it (root:system 0771), the service keeps
+# it to itself, and creates mnt in it
+allow linuxcontainerd apex_module_data_file:dir search;
+allow linuxcontainerd linuxcontainer_data_file:dir setattr;
+type_transition linuxcontainerd linuxcontainer_data_file:dir linuxcontainer_mnt_file "mnt";
 allow linuxcontainerd linuxcontainer_file:{ fifo_file sock_file } create_file_perms;
 allow linuxcontainerd linuxcontainer_file:dir { create_dir_perms rename reparent };
 allow linuxcontainerd linuxcontainer_file:{ file lnk_file } { rename link };

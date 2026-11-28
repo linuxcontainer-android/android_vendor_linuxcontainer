@@ -4,7 +4,7 @@
     <string name="app_name">Terminal</string>
     <string name="permission_label">manage Linux containers</string>
     <string name="permission_description">Allows the app to start and stop Linux containers and to open terminal sessions in them.</string>
-    <string name="containers_off">Linux containers are off.\nTurn them on in Settings › System › Developer options › Linux containers.</string>
+    <string name="containers_off">Linux containers are off.</string>
     <string name="no_container">No Linux container is installed.</string>
     <string name="starting">Starting the container…</string>
     <string name="new_tab">New tab</string>
@@ -94,4 +94,9 @@
     <string name="pref_bell">Bell</string>
     <string name="pref_keep_screen_on">Keep the screen on</string>
     <string name="pref_keep_screen_on_summary">While a terminal is in view</string>
+    <string name="turn_on_containers">Turn on</string>
+    <string name="pref_containers">Linux containers</string>
+    <string name="pref_containers_enabled">Linux containers on</string>
+    <string name="pref_containers_enabled_summary">Turning them off stops every container</string>
+    <string name="containers_unavailable">The Linux container service is not on this device.</string>
 </resources>

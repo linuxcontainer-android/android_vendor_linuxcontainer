@@ -32,7 +32,6 @@ It also needs, in the manifest:
  - a `system/sepolicy` with the `linux_container_domain` attribute (the
    exemptions of the container domains from the rules on mounting, executing
    their own files and dac);
- - `packages/apps/Settings` with the switch in the developer options;
  - optionally `frameworks/base` with the captions from the task description
    in WM Shell (`linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION`), for
    the titles and icons of the Wayland windows.

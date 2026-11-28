@@ -83,9 +83,8 @@ public class SessionService extends Service implements TerminalSessionClient {
         bindService(new Intent(this, linuxcontainer.terminal.display.DisplayService.class),
                 mDisplay, BIND_AUTO_CREATE | BIND_IMPORTANT);
         new Thread(() -> {
-            IBinder binder = ServiceManager.checkService(SERVICE);
-            if (binder == null) return;
-            ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
+            ILinuxContainerService service = ContainerService.get();
+            if (service == null) return;
             try {
                 service.registerCallback(mStateCallback);
                 Set<String> running = new HashSet<>();
@@ -120,7 +119,6 @@ public class SessionService extends Service implements TerminalSessionClient {
     }
 
     private static final String TAG = "LinuxTerminal";
-    private static final String SERVICE = "linuxcontainer";
 
     private static final String CHANNEL = "sessions";
     private static final String CHANNEL_CREATED = "created";
@@ -263,9 +261,8 @@ public class SessionService extends Service implements TerminalSessionClient {
         creationsChanged();
         new Thread(() -> {
             try {
-                IBinder binder = ServiceManager.checkService(SERVICE);
-                if (binder == null) throw new IOException(getString(R.string.containers_off));
-                ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
+                ILinuxContainerService service = ContainerService.on();
+                if (service == null) throw new IOException(getString(R.string.containers_off));
                 ContainerCreator.create(service, getCacheDir(), image, name, sizeBytes,
                         new ContainerCreator.Progress() {
                             @Override
@@ -403,12 +400,11 @@ public class SessionService extends Service implements TerminalSessionClient {
         mOpening.merge(window, 1, Integer::sum);
         new Thread(() -> {
             try {
-                IBinder binder = ServiceManager.checkService(SERVICE);
-                if (binder == null) {
+                ILinuxContainerService service = ContainerService.on();
+                if (service == null) {
                     failed(window, getString(R.string.containers_off));
                     return;
                 }
-                ILinuxContainerService service = ILinuxContainerService.Stub.asInterface(binder);
                 String[] names = service.listContainers();
                 if (names.length == 0) {
                     failed(window, getString(R.string.no_container));

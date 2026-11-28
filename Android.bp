@@ -60,18 +60,16 @@ cc_binary {
         "daemon/service.cpp",
     ],
     shared_libs: ["libandroid"],
-    // In the APEX: init starts it with linuxcontainerd.rc, from the device
+    // In the APEX, with its init script (linuxcontainerd.rc, below)
     apex_available: ["linuxcontainer.framework"],
     min_sdk_version: "37",
 }
 
-// The init script stays on the device (system_ext): its actions run before
-// any APEX of /data could be there, and its service is the APEX's binary
+// The init script of the service, in the APEX (/apex/linuxcontainer.framework/etc)
 prebuilt_etc {
     name: "linuxcontainerd.rc",
     src: "linuxcontainerd.rc",
-    sub_dir: "init",
-    system_ext_specific: true,
+    no_full_install: true,
 }
 
 cc_binary {

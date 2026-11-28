@@ -14,6 +14,7 @@ apex {
     min_sdk_version: "37",
     system_ext_specific: true,
     binaries: ["linuxcontainerd"],
+    prebuilts: ["linuxcontainerd.rc"],
 }
 
 // Development keys, as AOSP has for its APEXes: a release re-signs with its own

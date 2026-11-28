@@ -101,6 +101,8 @@ android_app {
     manifest: "AndroidManifest.xml",
     platform_apis: true,
     privileged: true,
+    // Our own key, not the platform's: the same app installs on any firmware
+    certificate: ":linuxcontainer.framework.certificate",
     system_ext_specific: true,
     static_libs: [
         "linuxterminal-termux-view",

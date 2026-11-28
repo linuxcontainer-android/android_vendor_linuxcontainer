@@ -36,9 +36,49 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     public static class Fragment extends PreferenceFragmentCompat {
+        /*
+         * The containers on or off: the setting of the container service,
+         * read and changed through it (off the main thread)
+         */
+        private void containersSwitch(androidx.preference.SwitchPreferenceCompat on) {
+            on.setEnabled(false);
+            java.util.concurrent.Executor worker =
+                    java.util.concurrent.Executors.newSingleThreadExecutor();
+            android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+            worker.execute(() -> {
+                linuxcontainer.ILinuxContainerService service = ContainerService.get();
+                boolean enabled = false;
+                try {
+                    if (service != null) enabled = service.isEnabled();
+                } catch (android.os.RemoteException e) {
+                    // no service: the switch stays off and disabled
+                }
+                boolean checked = enabled;
+                main.post(() -> {
+                    on.setChecked(checked);
+                    on.setEnabled(service != null);
+                });
+                if (service == null) return;
+                main.post(() -> on.setOnPreferenceChangeListener((p, value) -> {
+                    boolean want = (Boolean) value;
+                    worker.execute(() -> {
+                        try {
+                            service.setEnabled(want);
+                        } catch (android.os.RemoteException | RuntimeException e) {
+                            main.post(() -> on.setChecked(!want));
+                        }
+                    });
+                    return true;
+                }));
+            });
+        }
+
         @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
             setPreferencesFromResource(R.xml.terminal_settings, rootKey);
+            androidx.preference.SwitchPreferenceCompat on =
+                    findPreference(TerminalSettings.CONTAINERS_ENABLED);
+            if (on != null) containersSwitch(on);
             EditTextPreference keys = findPreference(TerminalSettings.EXTRA_KEYS);
             if (keys != null) {
                 keys.setSummaryProvider(p -> {

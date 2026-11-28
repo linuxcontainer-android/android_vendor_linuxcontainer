@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -60,6 +61,8 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status openDisplay(const std::string& name, ::ndk::ScopedFileDescriptor* fd) override;
     Status registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
     Status unregisterCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
+    Status isEnabled(bool* enabled) override;
+    Status setEnabled(bool enabled) override;
 
   private:
     struct Container {
@@ -70,8 +73,10 @@ class LinuxContainerService : public BnLinuxContainerService {
     };
 
     Status CheckCaller();
+    Status CheckOn();  // CheckCaller, and the containers on
     bool Exists(const std::string& name);
     std::string Image(const std::string& name) const;
+    std::string MountDir() const;
     std::string MountPoint(const std::string& name) const;
     std::string ConfigPath(const std::string& name) const;
     void SetState(const std::string& name, ContainerState state);  // mu_ held
@@ -94,6 +99,8 @@ class LinuxContainerService : public BnLinuxContainerService {
     std::condition_variable helper_cv_;
     int next_session_ = 1;
     std::vector<std::shared_ptr<ILinuxContainerCallback>> callbacks_;
+    std::atomic<bool> enabled_;
+    bool persist_ = false;  // the service kept running: containers running
 };
 
 }  // namespace linuxcontainerd

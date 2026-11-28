@@ -50,7 +50,6 @@ import java.util.List;
  */
 final class ContainersPanel {
     private static final String TAG = "LinuxTerminal";
-    private static final String SERVICE = "linuxcontainer";
     private static final long DEFAULT_SIZE_GB = 8;
 
     /** The window the panel is in. */
@@ -79,6 +78,9 @@ final class ContainersPanel {
     private final List<Item> mItems = new ArrayList<>();
     private final Adapter mAdapter = new Adapter();
     private final TextView mEmpty;
+    private View mCreate;
+    private View mTurnOn;
+    private boolean mDestroyed;
 
     private final ILinuxContainerCallback mCallback = new ILinuxContainerCallback.Stub() {
         @Override
@@ -102,19 +104,76 @@ final class ContainersPanel {
         ExtendedFloatingActionButton create = mRoot.findViewById(R.id.create);
         create.setOnClickListener(v -> showCreate());
 
-        IBinder binder = ServiceManager.checkService(SERVICE);
-        if (binder == null) {
-            mEmpty.setText(R.string.containers_off);
-            mEmpty.setVisibility(View.VISIBLE);
-            create.setVisibility(View.GONE);
-            return;
-        }
-        mContainers = ILinuxContainerService.Stub.asInterface(binder);
-        try {
-            mContainers.registerCallback(mCallback);
-        } catch (Exception e) {
-            Log.w(TAG, "registerCallback", e);
-        }
+        mCreate = create;
+        mTurnOn = mRoot.findViewById(R.id.turn_on);
+        mTurnOn.setOnClickListener(v -> turnOn());
+
+        mCreate.setVisibility(View.GONE);
+        background(() -> {
+            ILinuxContainerService service = ContainerService.get();
+            boolean on = false;
+            try {
+                if (service != null) {
+                    service.registerCallback(mCallback);
+                    on = service.isEnabled();
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "container service", e);
+            }
+            boolean enabled = on;
+            mActivity.runOnUiThread(() -> {
+                mContainers = service;
+                if (mDestroyed) {
+                    destroy();
+                    return;
+                }
+                if (service == null) {
+                    mEmpty.setText(R.string.containers_unavailable);
+                    mEmpty.setVisibility(View.VISIBLE);
+                } else if (!enabled) {
+                    showOff();
+                } else {
+                    mCreate.setVisibility(View.VISIBLE);
+                    refresh();
+                }
+            });
+        });
+    }
+
+    /* The containers off: say so, and offer to turn them on */
+    private void showOff() {
+        mEmpty.setText(R.string.containers_off);
+        mEmpty.setVisibility(View.VISIBLE);
+        mCreate.setVisibility(View.GONE);
+        mTurnOn.setVisibility(View.VISIBLE);
+        mTurnOn.setEnabled(true);
+    }
+
+    /* On: the setting of the service; then the list */
+    private void turnOn() {
+        if (mContainers == null) return;
+        mTurnOn.setEnabled(false);
+        background(() -> {
+            boolean done;
+            try {
+                mContainers.setEnabled(true);
+                done = true;
+            } catch (Exception e) {
+                Log.w(TAG, "setEnabled", e);
+                done = false;
+            }
+            boolean on = done;
+            mActivity.runOnUiThread(() -> {
+                if (!on) {
+                    showOff();
+                    return;
+                }
+                mTurnOn.setVisibility(View.GONE);
+                mCreate.setVisibility(View.VISIBLE);
+                mEmpty.setVisibility(View.GONE);
+                refresh();
+            });
+        });
     }
 
     View view() {
@@ -122,12 +181,16 @@ final class ContainersPanel {
     }
 
     void destroy() {
-        if (mContainers == null) return;
-        try {
-            mContainers.unregisterCallback(mCallback);
-        } catch (Exception e) {
-            Log.w(TAG, "unregisterCallback", e);
-        }
+        mDestroyed = true;
+        ILinuxContainerService service = mContainers;
+        if (service == null) return;
+        background(() -> {
+            try {
+                service.unregisterCallback(mCallback);
+            } catch (Exception e) {
+                Log.w(TAG, "unregisterCallback", e);
+            }
+        });
     }
 
     /* The containers and their states (off the main thread), with the creations */

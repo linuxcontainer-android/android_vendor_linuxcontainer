@@ -88,11 +88,10 @@ public final class WaylandCompositor {
         String container = t.container, appId = t.appId;
         String user = new linuxcontainer.terminal.TerminalSettings(sContext).user();
         sIconLoader.execute(() -> {
-            android.os.IBinder binder = android.os.ServiceManager.checkService("linuxcontainer");
-            if (binder == null) return;
-            android.graphics.Bitmap icon = sIcons.icon(
-                    linuxcontainer.ILinuxContainerService.Stub.asInterface(binder),
-                    container, user, appId);
+            linuxcontainer.ILinuxContainerService service =
+                    linuxcontainer.terminal.ContainerService.get();
+            if (service == null) return;
+            android.graphics.Bitmap icon = sIcons.icon(service, container, user, appId);
             if (icon == null) return;
             sMain.post(() -> {
                 if (!appId.equals(t.appId)) return;

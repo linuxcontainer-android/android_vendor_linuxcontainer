@@ -100,4 +100,11 @@ interface ILinuxContainerService {
 
     void registerCallback(ILinuxContainerCallback callback);
     void unregisterCallback(ILinuxContainerCallback callback);
+
+    /*
+     * The containers on or off (persist.linuxcontainer.enabled). Off, the
+     * service lists none and runs none: turning them off stops them all.
+     */
+    boolean isEnabled();
+    void setEnabled(boolean enabled);
 }

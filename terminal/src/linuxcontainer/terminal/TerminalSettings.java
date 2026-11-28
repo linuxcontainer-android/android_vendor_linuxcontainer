@@ -31,6 +31,8 @@ public final class TerminalSettings {
     static final String CLOSE_ENDS_SESSIONS = "close_ends_sessions";
     static final String BELL = "bell";
     static final String KEEP_SCREEN_ON = "keep_screen_on";
+    /* The containers on or off: a setting of the container service (SettingsActivity) */
+    static final String CONTAINERS_ENABLED = "containers_enabled";
 
     static final String DEFAULT_EXTRA_KEYS =
             "ESC TAB CTRL ALT LEFT DOWN UP RIGHT HOME END PGUP PGDN - / | ~ * & $";

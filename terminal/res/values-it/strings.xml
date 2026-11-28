@@ -4,7 +4,7 @@
     <string name="app_name">Terminale</string>
     <string name="permission_label">gestire i container Linux</string>
     <string name="permission_description">Consente all\'app di avviare e fermare i container Linux e di aprirvi sessioni di terminale.</string>
-    <string name="containers_off">I container Linux sono disattivati.\nAttivali in Impostazioni › Sistema › Opzioni sviluppatore › Container Linux.</string>
+    <string name="containers_off">I container Linux sono spenti.</string>
     <string name="no_container">Nessun container Linux installato.</string>
     <string name="starting">Avvio del container…</string>
     <string name="new_tab">Nuova scheda</string>
@@ -94,4 +94,9 @@
     <string name="pref_bell">Campanello</string>
     <string name="pref_keep_screen_on">Mantieni lo schermo acceso</string>
     <string name="pref_keep_screen_on_summary">Mentre un terminale è in vista</string>
+    <string name="turn_on_containers">Accendi</string>
+    <string name="pref_containers">Container Linux</string>
+    <string name="pref_containers_enabled">Container Linux accesi</string>
+    <string name="pref_containers_enabled_summary">Spegnerli ferma tutti i container</string>
+    <string name="containers_unavailable">Il servizio dei container Linux non è presente su questo dispositivo.</string>
 </resources>

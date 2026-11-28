@@ -8,11 +8,10 @@
 # tests from the adb shell
 PRODUCT_PACKAGES += \
     linuxcontainer.framework \
-    linuxcontainerd.rc \
     LinuxTerminal
 PRODUCT_PACKAGES_DEBUG += \
     lcctl
 
-# Off until turned on in the developer options (persist.linuxcontainer.enabled)
+# Off until turned on in the Terminal app (persist.linuxcontainer.enabled)
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.linuxcontainer.supported=true

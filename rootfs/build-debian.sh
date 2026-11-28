@@ -8,8 +8,8 @@
 #   toolbox run -c debian-13 sudo ./build-debian.sh debian.img
 # The image is just large enough (SIZE, default 512M): grow it on the tablet, where the added space
 # stays sparse:
-#   adb push debian.img /data/linuxcontainer/debian.img
-#   adb shell 'cd /data/linuxcontainer && chmod 600 debian.img && truncate -s 4G debian.img &&
+#   adb push debian.img /data/misc/apexdata/linuxcontainer.framework/debian.img
+#   adb shell 'cd /data/misc/apexdata/linuxcontainer.framework && chmod 600 debian.img && truncate -s 4G debian.img &&
 #              e2fsck -f -y debian.img && resize2fs debian.img'
 set -e
 OUT=${1:?usage: build-debian.sh OUT.img [USER]}

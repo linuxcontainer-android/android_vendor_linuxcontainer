@@ -1,5 +1,6 @@
 # Linux Container Framework (linuxcontainerd)
-# Images of the root filesystems of the containers, NAME.img in /data/linuxcontainer
+# Images of the root filesystems of the containers, NAME.img in the data
+# directory of the APEX (/data/misc/apexdata/linuxcontainer.framework)
 type linuxcontainer_data_file, file_type, data_file_type, core_data_file_type;
 # The files of a container: its image is mounted with this context. Neither a
 # data file type nor an executable type: a container executes its own
@@ -9,9 +10,9 @@ type linuxcontainer_file, file_type;
 # The Unix sockets the programs of a container create on its files (apt, dbus)
 # are sockets of system domains
 typeattribute linuxcontainer_file coredomain_socket;
-# /mnt/linuxcontainer: mount points of the images (in the containers' own
-# mount namespaces)
-type linuxcontainer_mnt_file, file_type;
+# mnt in the data directory: mount points of the images (in the containers'
+# own mount namespaces)
+type linuxcontainer_mnt_file, file_type, data_file_type, core_data_file_type;
 
 # The image is mounted with context=linuxcontainer_file: the type labels the
 # whole filesystem

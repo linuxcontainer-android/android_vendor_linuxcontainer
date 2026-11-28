@@ -20,7 +20,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
@@ -29,9 +28,9 @@ import java.util.concurrent.Executors;
  */
 public class DisplayService extends Service {
     private static final String TAG = "LinuxDisplay";
-    private static final String SERVICE = "linuxcontainer";
 
-    private final ExecutorService mWorker = Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ScheduledExecutorService mWorker =
+            Executors.newSingleThreadScheduledExecutor();
     private final Set<String> mDisplays = new HashSet<>();
     private ILinuxContainerService mService;
     private byte[] mKeymap;
@@ -71,22 +70,45 @@ public class DisplayService extends Service {
         } catch (IOException e) {
             mKeymap = new byte[0];
         }
-        mWorker.execute(() -> {
-            IBinder binder = ServiceManager.checkService(SERVICE);
-            if (binder == null) {
-                Log.w(TAG, "no container service");
-                return;
+        mWorker.execute(this::connect);
+    }
+
+    /*
+     * On the worker: the container service (started by looking for it: it
+     * stays while we use it). Its callback brings the displays of the
+     * containers as they run; should it die, they go, and it is looked for
+     * again.
+     */
+    private void connect() {
+        if (mWorker.isShutdown()) return;
+        ILinuxContainerService service = linuxcontainer.terminal.ContainerService.get();
+        if (service == null) {
+            mWorker.schedule(this::connect, 5, java.util.concurrent.TimeUnit.SECONDS);
+            return;
+        }
+        try {
+            service.asBinder().linkToDeath(() -> mWorker.execute(this::disconnected), 0);
+            mService = service;
+            mService.registerCallback(mCallback);
+            for (String name : mService.listContainers()) {
+                update(name, mService.getState(name));
             }
-            mService = ILinuxContainerService.Stub.asInterface(binder);
-            try {
-                mService.registerCallback(mCallback);
-                for (String name : mService.listContainers()) {
-                    update(name, mService.getState(name));
-                }
-            } catch (RemoteException e) {
-                Log.e(TAG, "container service", e);
-            }
-        });
+        } catch (RemoteException e) {
+            Log.w(TAG, "container service", e);
+            disconnected();
+        }
+    }
+
+    /* On the worker: the container service gone, with its containers */
+    private void disconnected() {
+        mService = null;
+        for (String name : mDisplays) WaylandCompositor.removeDisplay(name);
+        mDisplays.clear();
+        try {
+            mWorker.schedule(this::connect, 1, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // the service is being destroyed
+        }
     }
 
     /* On the worker */

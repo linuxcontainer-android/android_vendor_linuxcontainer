@@ -41,7 +41,6 @@ import java.io.IOException;
 public class ContainerDocumentsProvider extends DocumentsProvider {
     private static final String TAG = "LinuxTerminal";
     static final String AUTHORITY = "linuxcontainer.terminal.documents";
-    private static final String SERVICE = "linuxcontainer";
 
     private static final String[] ROOT_COLUMNS = {
         Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY,
@@ -96,9 +95,9 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
     }
 
     private ILinuxContainerService service() throws FileNotFoundException {
-        IBinder binder = ServiceManager.checkService(SERVICE);
-        if (binder == null) throw new FileNotFoundException("Linux containers are off");
-        return ILinuxContainerService.Stub.asInterface(binder);
+        ILinuxContainerService service = ContainerService.on();
+        if (service == null) throw new FileNotFoundException("Linux containers are off");
+        return service;
     }
 
     /* The service, with the container running */
@@ -122,10 +121,10 @@ public class ContainerDocumentsProvider extends DocumentsProvider {
     @Override
     public Cursor queryRoots(String[] projection) throws FileNotFoundException {
         MatrixCursor cursor = new MatrixCursor(projection != null ? projection : ROOT_COLUMNS);
-        IBinder binder = ServiceManager.checkService(SERVICE);
-        if (binder == null) return cursor;
+        ILinuxContainerService service = ContainerService.on();
+        if (service == null) return cursor;
         try {
-            for (String name : ILinuxContainerService.Stub.asInterface(binder).listContainers()) {
+            for (String name : service.listContainers()) {
                 cursor.newRow()
                         .add(Root.COLUMN_ROOT_ID, name)
                         .add(Root.COLUMN_DOCUMENT_ID, docId(name, home()))

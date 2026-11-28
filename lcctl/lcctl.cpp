@@ -98,6 +98,7 @@ int Shell(const sp<ILinuxContainerService>& svc, const std::string& name,
 void Usage() {
     fprintf(stderr,
             "usage: lcctl list\n"
+            "       lcctl on|off|enabled\n"
             "       lcctl state|start|stop NAME\n"
             "       lcctl shell NAME [USER]\n"
             "       lcctl create NAME SIZE_MB < ROOTFS.tar\n"
@@ -121,6 +122,13 @@ int main(int argc, char** argv) {
     }
 
     std::string cmd = argv[1];
+    if (cmd == "on" || cmd == "off") return Check(svc->setEnabled(cmd == "on"));
+    if (cmd == "enabled") {
+        bool on = false;
+        if (int r = Check(svc->isEnabled(&on))) return r;
+        printf("%s\n", on ? "on" : "off");
+        return on ? 0 : 1;
+    }
     if (cmd == "list") {
         std::vector<std::string> names;
         if (int r = Check(svc->listContainers(&names))) return r;
