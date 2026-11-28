@@ -19,7 +19,10 @@ apex {
     updatable: true,
     min_sdk_version: "37",
     system_ext_specific: true,
-    binaries: ["linuxcontainerd"],
+    binaries: [
+        "linuxcontainerd",
+        "linuxcontainer_lcctl",
+    ],
     prebuilts: [
         "linuxcontainerd.rc",
         "privapp-permissions-linuxterminal.xml",

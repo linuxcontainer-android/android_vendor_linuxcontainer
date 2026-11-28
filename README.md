@@ -25,7 +25,9 @@ the adb shell (debug builds).
    the default permissions of the app.
  - the containers on or off: a setting of the service, turned on in the
    Terminal app (or `lcctl on`).
- - `lcctl`, for tests from the adb shell (debug builds).
+ - `lcctl`, for tests from the adb shell: in the APEX with the service (their
+   interface is not stable, they update together), in the PATH of the shell
+   through a link of system_ext (debug builds).
 
 ## In a product
 

@@ -72,10 +72,22 @@ prebuilt_etc {
     no_full_install: true,
 }
 
+// In the APEX with the service: the interface between them is not stable, so
+// they update together. The shell finds it through a link, below.
 cc_binary {
-    name: "lcctl",
+    name: "linuxcontainer_lcctl",
+    stem: "lcctl",
     defaults: ["linuxcontainer_defaults"],
     srcs: ["lcctl/lcctl.cpp"],
-    // On the device, in the PATH of the adb shell: a tool for tests
+    apex_available: ["linuxcontainer.framework"],
+    min_sdk_version: "37",
+}
+
+// lcctl in the PATH of the adb shell (debug builds): a link to the one of the
+// APEX, as AOSP does for the tools of its APEXes (ethtool of Tethering)
+install_symlink {
+    name: "lcctl",
+    symlink_target: "/apex/linuxcontainer.framework/bin/lcctl",
+    installed_location: "bin/lcctl",
     system_ext_specific: true,
 }
