@@ -23,7 +23,7 @@ import java.util.List;
  * Incus): a root filesystem per distribution, release and architecture, with
  * its SHA-256 sums. Blocking calls: off the main thread.
  */
-final class LxcImages {
+public final class LxcImages {
     private static final String SERVER = "https://images.linuxcontainers.org";
     private static final String INDEX = SERVER + "/meta/1.0/index-system";
     private static final String ARCH = "arm64";
@@ -31,7 +31,7 @@ final class LxcImages {
     private static final String ROOTFS = "rootfs.tar.xz";
 
     /** An image: distribution, release, and where its files are. */
-    static final class Image {
+    public static final class Image {
         final String distribution;
         final String release;
         final String path;
