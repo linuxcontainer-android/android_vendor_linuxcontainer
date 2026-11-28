@@ -9,18 +9,17 @@
 #include <string>
 #include <vector>
 
-#include <linuxcontainer/BnLinuxContainerService.h>
+#include <aidl/linuxcontainer/BnLinuxContainerService.h>
 
 #include "files.h"
 
 namespace linuxcontainerd {
 
-using ::android::binder::Status;
-using ::android::sp;
-using ::linuxcontainer::BnLinuxContainerService;
-using ::linuxcontainer::ContainerState;
-using ::linuxcontainer::ILinuxContainerCallback;
-using ::linuxcontainer::TerminalSession;
+using Status = ::ndk::ScopedAStatus;
+using ::aidl::linuxcontainer::BnLinuxContainerService;
+using ::aidl::linuxcontainer::ContainerState;
+using ::aidl::linuxcontainer::ILinuxContainerCallback;
+using ::aidl::linuxcontainer::TerminalSession;
 
 class LinuxContainerService : public BnLinuxContainerService {
   public:
@@ -35,16 +34,16 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status start(const std::string& name) override;
     Status stop(const std::string& name) override;
     Status createContainer(const std::string& name,
-                           const ::android::os::ParcelFileDescriptor& rootfs,
+                           const ::ndk::ScopedFileDescriptor& rootfs,
                            int64_t sizeBytes) override;
     Status deleteContainer(const std::string& name) override;
     Status getDiskUsage(const std::string& name, std::vector<int64_t>* usage) override;
     Status listFiles(const std::string& name, const std::string& user, const std::string& path,
-                     std::vector<::linuxcontainer::FileEntry>* entries) override;
+                     std::vector<::aidl::linuxcontainer::FileEntry>* entries) override;
     Status statFile(const std::string& name, const std::string& user, const std::string& path,
-                    ::linuxcontainer::FileEntry* entry) override;
+                    ::aidl::linuxcontainer::FileEntry* entry) override;
     Status openFile(const std::string& name, const std::string& user, const std::string& path,
-                    const std::string& mode, ::android::os::ParcelFileDescriptor* fd) override;
+                    const std::string& mode, ::ndk::ScopedFileDescriptor* fd) override;
     Status createFile(const std::string& name, const std::string& user, const std::string& path,
                       bool directory) override;
     Status deleteFile(const std::string& name, const std::string& user,
@@ -52,15 +51,15 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status renameFile(const std::string& name, const std::string& user, const std::string& from,
                       const std::string& to) override;
     Status getConfig(const std::string& name,
-                     ::linuxcontainer::ContainerConfig* config) override;
+                     ::aidl::linuxcontainer::ContainerConfig* config) override;
     Status setConfig(const std::string& name,
-                     const ::linuxcontainer::ContainerConfig& config) override;
+                     const ::aidl::linuxcontainer::ContainerConfig& config) override;
     Status openTerminal(const std::string& name, const std::string& user,
                         const std::optional<std::string>& command, int32_t cols,
                         int32_t rows, TerminalSession* session) override;
-    Status openDisplay(const std::string& name, ::android::os::ParcelFileDescriptor* fd) override;
-    Status registerCallback(const sp<ILinuxContainerCallback>& callback) override;
-    Status unregisterCallback(const sp<ILinuxContainerCallback>& callback) override;
+    Status openDisplay(const std::string& name, ::ndk::ScopedFileDescriptor* fd) override;
+    Status registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
+    Status unregisterCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
 
   private:
     struct Container {
@@ -76,7 +75,7 @@ class LinuxContainerService : public BnLinuxContainerService {
     std::string MountPoint(const std::string& name) const;
     std::string ConfigPath(const std::string& name) const;
     void SetState(const std::string& name, ContainerState state);  // mu_ held
-    void Notify(const std::function<void(const sp<ILinuxContainerCallback>&)>& fn);
+    void Notify(const std::function<void(const std::shared_ptr<ILinuxContainerCallback>&)>& fn);
     void Reaper();
     /* Runs FN on the files of a running container, as USER; FN returns 0 or an errno */
     Status WithFiles(const std::string& name, const std::string& user,
@@ -94,7 +93,7 @@ class LinuxContainerService : public BnLinuxContainerService {
     std::map<pid_t, int> helper_status_;
     std::condition_variable helper_cv_;
     int next_session_ = 1;
-    std::vector<sp<ILinuxContainerCallback>> callbacks_;
+    std::vector<std::shared_ptr<ILinuxContainerCallback>> callbacks_;
 };
 
 }  // namespace linuxcontainerd

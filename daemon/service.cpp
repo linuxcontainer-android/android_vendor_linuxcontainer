@@ -26,8 +26,8 @@
 
 #include <android-base/logging.h>
 #include <android-base/unique_fd.h>
-#include <binder/IPCThreadState.h>
-#include <binder/IServiceManager.h>
+#include <android/binder_ibinder.h>
+#include <android/permission_manager.h>
 #include <private/android_filesystem_config.h>
 
 #include "cgroup.h"
@@ -38,8 +38,8 @@
 namespace linuxcontainerd {
 
 using ::android::base::unique_fd;
-using ::android::os::ParcelFileDescriptor;
-using ::linuxcontainer::ILinuxContainerService;
+using ::ndk::ScopedFileDescriptor;
+using ::aidl::linuxcontainer::ILinuxContainerService;
 
 namespace {
 
@@ -125,7 +125,7 @@ constexpr int64_t kMaxSize = 1LL << 40;
 
 Status Error(int code, const std::string& msg) {
     LOG(ERROR) << msg;
-    return Status::fromServiceSpecificError(code, msg.c_str());
+    return Status::fromServiceSpecificErrorWithMessage(code, msg.c_str());
 }
 
 /* Container names are directory names: no paths, no surprises */
@@ -179,11 +179,15 @@ LinuxContainerService::LinuxContainerService(std::string dir, std::string self_e
     : dir_(std::move(dir)), self_exe_(std::move(self_exe)) {}
 
 Status LinuxContainerService::CheckCaller() {
-    uid_t uid = ::android::IPCThreadState::self()->getCallingUid();
+    uid_t uid = AIBinder_getCallingUid();
     if (uid == AID_ROOT) return Status::ok();
-    if (::android::checkCallingPermission(::android::String16(kPermission))) return Status::ok();
-    return Status::fromExceptionCode(Status::EX_SECURITY,
-                                     ("uid " + std::to_string(uid) + " lacks " + kPermission).c_str());
+    int32_t result = PERMISSION_MANAGER_PERMISSION_DENIED;
+    if (APermissionManager_checkPermission(kPermission, AIBinder_getCallingPid(), uid, &result) ==
+                PERMISSION_MANAGER_STATUS_OK &&
+        result == PERMISSION_MANAGER_PERMISSION_GRANTED)
+        return Status::ok();
+    return Status::fromExceptionCodeWithMessage(
+            EX_SECURITY, ("uid " + std::to_string(uid) + " lacks " + kPermission).c_str());
 }
 
 /* The root filesystem of a container: an ext4 image */
@@ -209,13 +213,13 @@ bool LinuxContainerService::Exists(const std::string& name) {
 void LinuxContainerService::SetState(const std::string& name, ContainerState state) {
     containers_[name].state = state;
     LOG(INFO) << name << ": " << toString(state);
-    Notify([&](const sp<ILinuxContainerCallback>& cb) { cb->onStateChanged(name, state); });
+    Notify([&](const std::shared_ptr<ILinuxContainerCallback>& cb) { cb->onStateChanged(name, state); });
 }
 
 void LinuxContainerService::Notify(
-        const std::function<void(const sp<ILinuxContainerCallback>&)>& fn) {
+        const std::function<void(const std::shared_ptr<ILinuxContainerCallback>&)>& fn) {
     for (auto it = callbacks_.begin(); it != callbacks_.end();) {
-        if (!::android::IInterface::asBinder(*it)->isBinderAlive()) {
+        if (!AIBinder_isAlive((*it)->asBinder().get())) {
             it = callbacks_.erase(it);
             continue;
         }
@@ -330,7 +334,7 @@ Status LinuxContainerService::start(const std::string& name) {
     return Status::ok();
 }
 
-Status LinuxContainerService::openDisplay(const std::string& name, ParcelFileDescriptor* fd) {
+Status LinuxContainerService::openDisplay(const std::string& name, ScopedFileDescriptor* fd) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     if (!Exists(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
@@ -342,7 +346,7 @@ Status LinuxContainerService::openDisplay(const std::string& name, ParcelFileDes
         return Error(ILinuxContainerService::ERROR_START_FAILED, name + ": no display socket");
     unique_fd dup(fcntl(c.display.get(), F_DUPFD_CLOEXEC, 0));
     if (dup < 0) return Error(ILinuxContainerService::ERROR_START_FAILED, "dup failed");
-    *fd = ParcelFileDescriptor(std::move(dup));
+    *fd = ScopedFileDescriptor(dup.release());
     return Status::ok();
 }
 
@@ -396,7 +400,7 @@ int LinuxContainerService::RunAndWait(char* const argv[], int stdin_fd) {
 }
 
 Status LinuxContainerService::createContainer(const std::string& name,
-                                              const ParcelFileDescriptor& rootfs,
+                                              const ScopedFileDescriptor& rootfs,
                                               int64_t sizeBytes) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     if (!ValidName(name))
@@ -503,7 +507,7 @@ Status LinuxContainerService::WithFiles(const std::string& name, const std::stri
     if (!files.ok())
         return Error(ILinuxContainerService::ERROR_FILE, name + ": cannot act as " + user);
     if (int err = fn(files)) {
-        return Status::fromServiceSpecificError(ILinuxContainerService::ERROR_FILE,
+        return Status::fromServiceSpecificErrorWithMessage(ILinuxContainerService::ERROR_FILE,
                                                 strerror(err));
     }
     return Status::ok();
@@ -511,8 +515,8 @@ Status LinuxContainerService::WithFiles(const std::string& name, const std::stri
 
 namespace {
 
-::linuxcontainer::FileEntry ToEntry(const FileInfo& info) {
-    ::linuxcontainer::FileEntry e;
+::aidl::linuxcontainer::FileEntry ToEntry(const FileInfo& info) {
+    ::aidl::linuxcontainer::FileEntry e;
     e.name = info.name;
     e.directory = info.directory;
     e.size = info.size;
@@ -525,7 +529,7 @@ namespace {
 
 Status LinuxContainerService::listFiles(
         const std::string& name, const std::string& user, const std::string& path,
-        std::vector<::linuxcontainer::FileEntry>* entries) {
+        std::vector<::aidl::linuxcontainer::FileEntry>* entries) {
     return WithFiles(name, user, [&](UserFiles& files) {
         std::vector<FileInfo> infos;
         int err = files.List(path, &infos);
@@ -536,7 +540,7 @@ Status LinuxContainerService::listFiles(
 
 Status LinuxContainerService::statFile(const std::string& name, const std::string& user,
                                        const std::string& path,
-                                       ::linuxcontainer::FileEntry* entry) {
+                                       ::aidl::linuxcontainer::FileEntry* entry) {
     return WithFiles(name, user, [&](UserFiles& files) {
         FileInfo info;
         int err = files.Stat(path, &info);
@@ -547,7 +551,7 @@ Status LinuxContainerService::statFile(const std::string& name, const std::strin
 
 Status LinuxContainerService::openFile(const std::string& name, const std::string& user,
                                        const std::string& path, const std::string& mode,
-                                       ParcelFileDescriptor* fd) {
+                                       ScopedFileDescriptor* fd) {
     int flags;
     if (mode == "r") flags = O_RDONLY;
     else if (mode == "w" || mode == "wt") flags = O_WRONLY | O_CREAT | O_TRUNC;
@@ -558,7 +562,7 @@ Status LinuxContainerService::openFile(const std::string& name, const std::strin
     return WithFiles(name, user, [&](UserFiles& files) {
         unique_fd out;
         int err = files.Open(path, flags, &out);
-        if (!err) *fd = ParcelFileDescriptor(std::move(out));
+        if (!err) *fd = ScopedFileDescriptor(out.release());
         return err;
     });
 }
@@ -580,7 +584,7 @@ Status LinuxContainerService::renameFile(const std::string& name, const std::str
 }
 
 Status LinuxContainerService::getConfig(
-        const std::string& name, ::linuxcontainer::ContainerConfig* out) {
+        const std::string& name, ::aidl::linuxcontainer::ContainerConfig* out) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     if (!Exists(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
@@ -593,7 +597,7 @@ Status LinuxContainerService::getConfig(
 }
 
 Status LinuxContainerService::setConfig(
-        const std::string& name, const ::linuxcontainer::ContainerConfig& in) {
+        const std::string& name, const ::aidl::linuxcontainer::ContainerConfig& in) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     if (!Exists(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
@@ -662,24 +666,24 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
     int id = next_session_++;
     sessions_[pid] = id;
     session->id = id;
-    session->pty = ParcelFileDescriptor(std::move(master));
+    session->pty = ScopedFileDescriptor(master.release());
     LOG(INFO) << name << ": session " << id << " for " << user << " on pts " << ptn;
     return Status::ok();
 }
 
-Status LinuxContainerService::registerCallback(const sp<ILinuxContainerCallback>& callback) {
+Status LinuxContainerService::registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     std::lock_guard<std::mutex> l(mu_);
     callbacks_.push_back(callback);
     return Status::ok();
 }
 
-Status LinuxContainerService::unregisterCallback(const sp<ILinuxContainerCallback>& callback) {
+Status LinuxContainerService::unregisterCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) {
     if (Status s = CheckCaller(); !s.isOk()) return s;
     std::lock_guard<std::mutex> l(mu_);
-    auto binder = ::android::IInterface::asBinder(callback);
-    std::erase_if(callbacks_, [&](const sp<ILinuxContainerCallback>& cb) {
-        return ::android::IInterface::asBinder(cb) == binder;
+    ndk::SpAIBinder binder = callback->asBinder();
+    std::erase_if(callbacks_, [&](const std::shared_ptr<ILinuxContainerCallback>& cb) {
+        return cb->asBinder().get() == binder.get();
     });
     return Status::ok();
 }
@@ -709,7 +713,7 @@ void LinuxContainerService::Reaper() {
                 int id = s->second;
                 sessions_.erase(s);
                 LOG(INFO) << "session " << id << " ended, status " << status;
-                Notify([&](const sp<ILinuxContainerCallback>& cb) {
+                Notify([&](const std::shared_ptr<ILinuxContainerCallback>& cb) {
                     cb->onSessionEnded(id, status);
                 });
                 continue;

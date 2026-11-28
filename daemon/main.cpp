@@ -10,9 +10,8 @@
 #include <unistd.h>
 
 #include <android-base/logging.h>
-#include <binder/IPCThreadState.h>
-#include <binder/IServiceManager.h>
-#include <binder/ProcessState.h>
+#include <android/binder_manager.h>
+#include <android/binder_process.h>
 
 #include "cgroup.h"
 #include "dns.h"
@@ -49,19 +48,18 @@ int main(int argc, char** argv) {
     exe[n] = '\0';
 
     const char* dir = getenv("LINUXCONTAINER_DIR");
-    auto service = android::sp<linuxcontainerd::LinuxContainerService>::make(
+    auto service = ndk::SharedRefBase::make<linuxcontainerd::LinuxContainerService>(
             dir ? dir : kDefaultDir, exe);
     if (!linuxcontainerd::SetupCgroupRoot()) LOG(FATAL) << "no cgroups for the containers";
     service->StartReaper();
     linuxcontainerd::StartDnsProxy();
 
-    android::ProcessState::self()->setThreadPoolMaxThreadCount(4);
-    android::status_t status =
-            android::defaultServiceManager()->addService(android::String16(kServiceName), service);
-    if (status != android::OK) LOG(FATAL) << "addService failed: " << status;
+    ABinderProcess_setThreadPoolMaxThreadCount(4);
+    binder_exception_t status = AServiceManager_addService(service->asBinder().get(), kServiceName);
+    if (status != EX_NONE) LOG(FATAL) << "addService failed: " << status;
     LOG(INFO) << "running, containers in " << (dir ? dir : kDefaultDir);
 
-    android::ProcessState::self()->startThreadPool();
-    android::IPCThreadState::self()->joinThreadPool();
+    ABinderProcess_startThreadPool();
+    ABinderProcess_joinThreadPool();
     return 0;
 }

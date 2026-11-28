@@ -9,14 +9,14 @@ aidl_interface {
     system_ext_specific: true,
     backend: {
         cpp: {
-            enabled: true,
+            enabled: false,
         },
         java: {
             enabled: true,
             sdk_version: "system_current",
         },
         ndk: {
-            enabled: false,
+            enabled: true,
         },
         rust: {
             enabled: false,
@@ -34,15 +34,14 @@ cc_defaults {
         "-Wno-unused-parameter",
     ],
     shared_libs: [
-        "libbase",
-        "libbinder",
+        "libbinder_ndk",
         "liblog",
-        "libselinux",
-        "libutils",
     ],
     static_libs: [
-        "linuxcontainer-cpp",
+        "libbase",
+        "linuxcontainer-ndk",
     ],
+    header_libs: ["libcutils_headers"],
 }
 
 cc_binary {

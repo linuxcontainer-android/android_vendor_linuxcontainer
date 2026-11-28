@@ -36,7 +36,6 @@
 #include <android/log.h>
 #include <linux/capability.h>
 #include <linux/loop.h>
-#include <selinux/selinux.h>
 
 #include <string>
 
@@ -78,6 +77,30 @@ void WriteFile(const std::string& path, const std::string& content) {
     /* Readable by everyone whatever the umask of the daemon (077 from init) */
     fchmod(fd, 0644);
     close(fd);
+}
+
+/*
+ * SELinux without libselinux (not for an APEX): whether it is on, and the
+ * domain of the process, which is what setcon() does
+ */
+bool SelinuxEnabled() {
+    /* A context of our own (selinuxfs is not ours to look at) */
+    char buf[64] = {};
+    int fd = open("/proc/self/attr/current", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    return n > 1;
+}
+
+int SetDomain(const char* context) {
+    int fd = open("/proc/thread-self/attr/current", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, context, strlen(context) + 1);  // with its NUL, as libselinux does
+    int err = errno;
+    close(fd);
+    errno = err;
+    return n < 0 ? -1 : 0;
 }
 
 /* A device node of the host, bound on an empty file of the container's /dev */
@@ -166,7 +189,7 @@ bool MountImage(const std::string& image, const std::string& root) {
      */
     static const char kContext[] = "context=u:object_r:linuxcontainer_file:s0";
     const unsigned long kFlags = MS_NODEV | MS_NOATIME;
-    bool selinux = is_selinux_enabled() > 0;
+    bool selinux = SelinuxEnabled();
     if (mount(loop.c_str(), root.c_str(), "ext4", kFlags, selinux ? kContext : nullptr) < 0) {
         if (!selinux || errno != EINVAL ||
             mount(loop.c_str(), root.c_str(), "ext4", kFlags, nullptr) < 0) {
@@ -218,7 +241,7 @@ void StartConsoleRelay(int master) {
     int keep = open("/dev/console", O_RDWR | O_NOCTTY | O_CLOEXEC);
     (void)keep;
     /* A process of the container like the others (systemd stops them all) */
-    if (is_selinux_enabled() > 0 && setcon("u:r:linuxcontainer:s0") < 0 && errno != EINVAL)
+    if (SelinuxEnabled() && SetDomain("u:r:linuxcontainer:s0") < 0 && errno != EINVAL)
         Log("console relay: setcon: %s", strerror(errno));
     char buf[4096];
     for (;;) {
@@ -380,7 +403,7 @@ static std::string FindImageInit(char* kind) {
  * in a container (container=, as LXC does). It manages its own cgroup subtree.
  */
 static void ExecImageInit(const std::string& init, char kind) {
-    if (is_selinux_enabled() > 0 && setcon("u:r:linuxcontainer:s0") < 0 && errno != EINVAL) {
+    if (SelinuxEnabled() && SetDomain("u:r:linuxcontainer:s0") < 0 && errno != EINVAL) {
         Log("setcon linuxcontainer: %s", strerror(errno));
         return;
     }
@@ -556,7 +579,7 @@ int RunAttach(int argc, char** argv) {
          * The programs of the container run in their own domain: Android lets
          * no domain be entered through them, so the session moves there now
          */
-        if (is_selinux_enabled() > 0 && setcon("u:r:linuxcontainer:s0") < 0) {
+        if (SelinuxEnabled() && SetDomain("u:r:linuxcontainer:s0") < 0) {
             /* EINVAL: a policy without the domain, in development */
             if (errno != EINVAL) {
                 Log("setcon linuxcontainer: %s", strerror(errno));

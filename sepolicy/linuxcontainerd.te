@@ -11,7 +11,7 @@ init_daemon_domain(linuxcontainerd)
 # Binder service, callers' permission (permission controller of system_server)
 binder_use(linuxcontainerd)
 add_service(linuxcontainerd, linuxcontainer_service)
-allow linuxcontainerd permission_service:service_manager find;
+allow linuxcontainerd { permission_service activity_service }:service_manager find;
 binder_call(linuxcontainerd, system_server)
 
 # --init and --attach: the daemon executes itself

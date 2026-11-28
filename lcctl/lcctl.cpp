@@ -18,15 +18,16 @@
 #include <vector>
 
 #include <android-base/unique_fd.h>
-#include <binder/IServiceManager.h>
-#include <binder/ProcessState.h>
-#include <linuxcontainer/ILinuxContainerService.h>
+#include <aidl/linuxcontainer/ILinuxContainerService.h>
+#include <android/binder_manager.h>
+#include <android/binder_process.h>
 
-using ::android::sp;
-using ::android::binder::Status;
-using ::linuxcontainer::ContainerState;
-using ::linuxcontainer::ILinuxContainerService;
-using ::linuxcontainer::TerminalSession;
+using Status = ::ndk::ScopedAStatus;
+using ::aidl::linuxcontainer::ContainerState;
+using ::aidl::linuxcontainer::ILinuxContainerService;
+using ::aidl::linuxcontainer::TerminalSession;
+template <typename T>
+using sp = std::shared_ptr<T>;
 
 namespace {
 
@@ -35,7 +36,7 @@ void OnWinch(int) { g_winch = 1; }
 
 int Check(const Status& s) {
     if (s.isOk()) return 0;
-    fprintf(stderr, "lcctl: %s\n", s.toString8().c_str());
+    fprintf(stderr, "lcctl: %s\n", s.getDescription().c_str());
     return 1;
 }
 
@@ -111,9 +112,9 @@ int main(int argc, char** argv) {
         Usage();
         return 2;
     }
-    android::ProcessState::self()->startThreadPool();
-    sp<ILinuxContainerService> svc = android::waitForService<ILinuxContainerService>(
-            android::String16("linuxcontainer"));
+    ABinderProcess_startThreadPool();
+    sp<ILinuxContainerService> svc = ILinuxContainerService::fromBinder(
+            ndk::SpAIBinder(AServiceManager_waitForService("linuxcontainer")));
     if (!svc) {
         fprintf(stderr, "lcctl: linuxcontainer service not found\n");
         return 1;
@@ -146,7 +147,7 @@ int main(int argc, char** argv) {
     if (cmd == "shell") return Shell(svc, name, argc > 3 ? argv[3] : "root");
     if (cmd == "delete") return Check(svc->deleteContainer(name));
     if (cmd == "config") {
-        linuxcontainer::ContainerConfig config;
+        ::aidl::linuxcontainer::ContainerConfig config;
         if (int r = Check(svc->getConfig(name, &config))) return r;
         if (argc > 3) config.imageInit = std::string(argv[3]) != "minimal";
         if (argc > 6) {
@@ -165,7 +166,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "create" && argc == 4) {
         /* The root filesystem from stdin: a file, or a pipe (xz -dc ... |) */
-        android::os::ParcelFileDescriptor rootfs(android::base::unique_fd(dup(STDIN_FILENO)));
+        ndk::ScopedFileDescriptor rootfs(dup(STDIN_FILENO));
         return Check(svc->createContainer(name, rootfs, atoll(argv[3]) << 20));
     }
     Usage();
