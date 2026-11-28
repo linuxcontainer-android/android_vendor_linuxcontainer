@@ -3,12 +3,12 @@
 # BoardConfig.mk:
 #   $(call inherit-product-if-exists, vendor/linuxcontainer/linuxcontainer.mk)
 
-# The APEX of the container service with its init script, the Terminal app
-# (terminal, Files, Wayland compositor), and the command line client for
-# tests from the adb shell
+# The APEX (the container service, the Terminal app: terminal, Files,
+# Wayland compositor), the default permissions of the app (not read from an
+# APEX), and the command line client for tests from the adb shell
 PRODUCT_PACKAGES += \
     linuxcontainer.framework \
-    LinuxTerminal
+    default-permissions-linuxterminal.xml
 PRODUCT_PACKAGES_DEBUG += \
     lcctl
 

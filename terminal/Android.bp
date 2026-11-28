@@ -121,10 +121,6 @@ android_app {
     ],
     // In the APK: an update installed with adb finds it too
     use_embedded_native_libs: true,
-    required: [
-        "default-permissions-linuxterminal.xml",
-        "privapp-permissions-linuxterminal.xml",
-    ],
     optimize: {
         enabled: false,
     },
@@ -138,9 +134,21 @@ prebuilt_etc {
     system_ext_specific: true,
 }
 
+// In the APEX, with the app (/apex/linuxcontainer.framework/etc/permissions)
 prebuilt_etc {
     name: "privapp-permissions-linuxterminal.xml",
     src: "etc/privapp-permissions-linuxterminal.xml",
     sub_dir: "permissions",
-    system_ext_specific: true,
+    no_full_install: true,
+}
+
+// The app as built above, in the APEX: its libraries are not available to
+// an APEX, a built APK is (signed already, with the key of the APEX)
+android_app_import {
+    name: "LinuxTerminalApex",
+    apk: ":LinuxTerminal",
+    presigned: true,
+    privileged: true,
+    preprocessed: true,
+    apex_available: ["linuxcontainer.framework"],
 }
