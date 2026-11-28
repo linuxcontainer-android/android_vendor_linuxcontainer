@@ -96,11 +96,7 @@ cc_library_shared {
 
 android_app {
     name: "LinuxTerminal",
-    // Java and Kotlin, while the app moves to Kotlin a file at a time
-    srcs: [
-        "src/**/*.java",
-        "src/**/*.kt",
-    ],
+    srcs: ["src/**/*.kt"],
     resource_dirs: ["res"],
     manifest: "AndroidManifest.xml",
     platform_apis: true,
