@@ -12,6 +12,8 @@
         android:protectionLevel="signature|privileged" />
 
     <uses-permission android:name="linuxcontainer.permission.MANAGE_LINUX_CONTAINERS" />
+    <!-- The bell of the terminals, when it vibrates -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

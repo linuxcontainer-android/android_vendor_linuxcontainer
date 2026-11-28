@@ -472,12 +472,20 @@ class SessionService : Service(), TerminalSessionClient {
         session?.emulator?.paste(text.toString())
     }
 
+    /* A bell never takes the terminal down: without its sound or vibration, nothing */
     override fun onBell(session: TerminalSession) {
-        when (TerminalSettings(this).bell()) {
-            "vibrate" -> getSystemService(Vibrator::class.java)
-                ?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-            "beep" -> ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
-                .startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+        try {
+            when (TerminalSettings(this).bell()) {
+                "vibrate" -> getSystemService(Vibrator::class.java)
+                    ?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+                "beep" -> ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60).apply {
+                    startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                    /* Its native resources go once the tone is over */
+                    android.os.Handler(mainLooper).postDelayed({ release() }, 200)
+                }
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "bell", e)
         }
     }
 
