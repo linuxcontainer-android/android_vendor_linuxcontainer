@@ -96,7 +96,11 @@ cc_library_shared {
 
 android_app {
     name: "LinuxTerminal",
-    srcs: ["src/**/*.java"],
+    // Java and Kotlin, while the app moves to Kotlin a file at a time
+    srcs: [
+        "src/**/*.java",
+        "src/**/*.kt",
+    ],
     resource_dirs: ["res"],
     manifest: "AndroidManifest.xml",
     platform_apis: true,
@@ -114,6 +118,11 @@ android_app {
         "androidx.preference_preference",
         "androidx.recyclerview_recyclerview",
         "com.google.android.material_material",
+        "kotlin-stdlib",
+        "kotlinx_coroutines_android",
+        "androidx.lifecycle_lifecycle-runtime-ktx",
+        "androidx.lifecycle_lifecycle-service",
+        "androidx.core_core-ktx",
     ],
     jni_libs: [
         "liblinuxterminal_jni",
