@@ -34,6 +34,16 @@ the adb shell (debug builds).
     # BoardConfig.mk
     -include vendor/linuxcontainer/BoardConfigLinuxContainer.mk
 
+The APEX is built from the sources, or taken from a release: put the APEX
+of the release in `prebuilt/linuxcontainer.framework.apex` and set, before
+the inherit-product,
+
+    LINUXCONTAINER_PREBUILT := true
+
+The release keeps its signature, so its updates install on the device too.
+The policy (`sepolicy/`) always comes from the sources: use the tag of the
+release, whose policy version the APEX needs.
+
 It also needs, in the manifest:
 
  - a `system/sepolicy` with the `linux_container_domain` attribute (the

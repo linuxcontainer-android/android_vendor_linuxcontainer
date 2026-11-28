@@ -6,6 +6,12 @@
 
 apex {
     name: "linuxcontainer.framework",
+    // Off with the APEX of a release instead (LINUXCONTAINER_PREBUILT):
+    // they install to the same file
+    enabled: select(soong_config_variable("linuxcontainer", "prebuilt"), {
+        true: false,
+        default: true,
+    }),
     manifest: "manifest.json",
     key: "linuxcontainer.framework.key",
     certificate: ":linuxcontainer.framework.certificate",
