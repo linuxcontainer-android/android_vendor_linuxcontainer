@@ -139,6 +139,9 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
         }
         val tabsScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            /* Not a stop of the keyboard focus (its highlight greyed the whole bar), as the tabs */
+            isFocusable = false
+            defaultFocusHighlightEnabled = false
             addView(tabs)
         }
         bar.addView(tabsScroll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
