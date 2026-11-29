@@ -48,10 +48,23 @@
         </activity>
 
         <activity
+            android:name=".ContainerSettingsActivity"
+            android:exported="false"
+            android:label="@string/container_settings"
+            android:theme="@style/Theme.SubSettingsBase" />
+
+        <activity
+            android:name=".NewContainerActivity"
+            android:exported="false"
+            android:label="@string/new_container"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.LinuxTerminal.Terminal" />
+
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings_terminal"
-            android:theme="@style/Theme.LinuxTerminal.Terminal" />
+            android:theme="@style/Theme.SubSettingsBase" />
 
         <!-- The files of the containers, in Files -->
         <provider

@@ -15,6 +15,9 @@
     </style>
 
 
+    <!-- Material components (dialogs, snackbars) in the screens with the theme of the settings -->
+    <style name="Theme.LinuxTerminal.Material" parent="Theme.Material3.DynamicColors.DayNight" />
+
     <!-- The windows of the container programs: nothing but their surface -->
     <style name="Theme.LinuxTerminal.Wayland" parent="android:Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>

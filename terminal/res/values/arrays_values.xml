@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <resources>
+    <string-array name="network_values" translatable="false">
+        <item>shared</item>
+        <item>isolated</item>
+        <item>private</item>
+    </string-array>
     <string-array name="font_values" translatable="false">
         <item>monospace</item>
         <item>cutive</item>

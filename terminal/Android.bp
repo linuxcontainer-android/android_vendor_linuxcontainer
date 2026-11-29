@@ -119,6 +119,9 @@ android_app {
         "androidx.lifecycle_lifecycle-runtime-ktx",
         "androidx.lifecycle_lifecycle-service",
         "androidx.core_core-ktx",
+        // The settings screens as those of Android (collapsing toolbar, expressive groups)
+        "SettingsLibCollapsingToolbarBaseActivity",
+        "SettingsLibSettingsTheme",
     ],
     jni_libs: [
         "liblinuxterminal_jni",

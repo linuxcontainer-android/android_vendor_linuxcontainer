@@ -142,7 +142,11 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
             addView(tabs)
         }
         bar.addView(tabsScroll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        barButton(bar, R.drawable.ic_add, R.string.new_tab) { newTab() }
+        /* A long press: as which user */
+        barButton(bar, R.drawable.ic_add, R.string.new_tab) { newTab() }.setOnLongClickListener {
+            newTabAs(it)
+            true
+        }
         barButton(bar, R.drawable.ic_new_window, R.string.new_window) { newWindow() }
         barButton(bar, R.drawable.ic_settings, R.string.settings_terminal) {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -172,6 +176,12 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
                 val s = service ?: return
                 showMessage(getString(R.string.starting))
                 s.openSession(window, container, null, null)
+            }
+
+            override fun openTerminalAs(container: String, user: String) {
+                val s = service ?: return
+                showMessage(getString(R.string.starting))
+                s.openSession(window, container, user, null)
             }
 
             override fun openDesktop(container: String, command: String) {
@@ -312,6 +322,13 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
         if (container == null) showContainers() else s.openSession(window, container, null, null)
     }
 
+    /* A new tab on the container of the terminal in view, as a user chosen in a menu */
+    private fun newTabAs(anchor: View) {
+        val s = service ?: return
+        val container = current?.takeIf { !showingContainers }?.let { s.containerOf(it) } ?: return
+        UserChooser.show(this, anchor, container) { user -> s.openSession(window, container, user, null) }
+    }
+
     /* The containers tab in view: the list instead of the terminal */
     private fun showContainers() {
         showingContainers = true
@@ -436,7 +453,7 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
             val s = service ?: return@setOnMenuItemClickListener true
             when (item.itemId) {
                 MENU_RENAME -> renameTab(session)
-                MENU_DUPLICATE -> s.openSession(window, s.containerOf(session), null, null)
+                MENU_DUPLICATE -> s.openSession(window, s.containerOf(session), s.userOf(session), null)
                 MENU_MOVE -> {
                     /* Its own window: the tab goes there, as it is */
                     val id = s.newWindowId()
@@ -476,14 +493,17 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
             .show()
     }
 
-    private fun barButton(bar: LinearLayout, icon: Int, description: Int, onClick: View.OnClickListener) {
-        bar.addView(MaterialButton(this, null, R.attr.materialIconButtonStyle).apply {
+    private fun barButton(bar: LinearLayout, icon: Int, description: Int,
+                          onClick: View.OnClickListener): MaterialButton {
+        val button = MaterialButton(this, null, R.attr.materialIconButtonStyle).apply {
             setIconResource(icon)
             contentDescription = getString(description)
             tooltipText = getString(description)
             isFocusable = false
             setOnClickListener(onClick)
-        })
+        }
+        bar.addView(button)
+        return button
     }
 
     private fun color(attr: Int): Int = MaterialColors.getColor(this, attr, Color.GRAY)

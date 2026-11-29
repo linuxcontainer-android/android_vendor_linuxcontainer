@@ -65,7 +65,8 @@ class SessionService : Service(), TerminalSessionClient {
     }
 
     /** A session and the window whose tab it is. */
-    private class Entry(val session: TerminalSession, val container: String, var window: Int) {
+    private class Entry(val session: TerminalSession, val container: String, val user: String,
+                        var window: Int) {
         /* The name the user gave the tab, or null: the title the shell sets */
         var title: String? = null
     }
@@ -372,6 +373,9 @@ class SessionService : Service(), TerminalSessionClient {
     /** The container of a session, or null. */
     fun containerOf(session: TerminalSession): String? = entryOf(session)?.container
 
+    /** The Linux user of a session. */
+    fun userOf(session: TerminalSession): String? = entryOf(session)?.user
+
     /**
      * Opens a new session for WINDOW on CONTAINER, starting it if needed, for
      * USER (null: the usual one), running COMMAND (null: a login shell).
@@ -383,7 +387,7 @@ class SessionService : Service(), TerminalSessionClient {
             val opened = try {
                 withContext(Dispatchers.IO) {
                     val service = ContainerService.on()
-                        ?: return@withContext Result.failure<linuxcontainer.TerminalSession>(
+                        ?: return@withContext Result.failure<Pair<linuxcontainer.TerminalSession, String>>(
                                 IOException(getString(R.string.containers_off)))
                     if (container == null || container !in service.listContainers()) {
                         return@withContext Result.failure(
@@ -392,8 +396,12 @@ class SessionService : Service(), TerminalSessionClient {
                     if (service.getState(container) != ContainerState.RUNNING) {
                         service.start(container)
                     }
-                    Result.success(service.openTerminal(
-                            container, user ?: settings.user(), command, 80, 24))
+                    val who = user ?: settings.user(container)
+                    /* With a login, as on a console: login (as root) asks the user and its password */
+                    val login = command == null && settings.askLogin(container)
+                    Result.success(service.openTerminal(container,
+                            if (login) "root" else who, if (login) "exec login" else command,
+                            80, 24) to who)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -402,12 +410,12 @@ class SessionService : Service(), TerminalSessionClient {
                 Result.failure(IOException(getString(R.string.error, e.message)))
             }
             opened(window)
-            opened.onSuccess { ts ->
+            opened.onSuccess { (ts, who) ->
                 val name = container!!
                 val s = TerminalSession(ContainerPty(ts.pty), settings.scrollback(),
                         this@SessionService)
                 s.mSessionName = name
-                entries.add(Entry(s, name, window))
+                entries.add(Entry(s, name, who, window))
                 LauncherShortcuts.used(this@SessionService, name)
                 updateForeground()
                 notifyChanged()

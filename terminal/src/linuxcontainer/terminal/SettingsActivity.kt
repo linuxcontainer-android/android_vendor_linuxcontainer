@@ -6,36 +6,30 @@ import android.os.RemoteException
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
-import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
-import com.google.android.material.appbar.MaterialToolbar
+import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity
+import com.android.settingslib.widget.SettingsBasePreferenceFragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The settings of the Terminal; the windows apply them as they change. */
-class SettingsActivity : AppCompatActivity() {
+class SettingsActivity : CollapsingToolbarBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.settings_activity)
-        findViewById<MaterialToolbar>(R.id.toolbar).setNavigationOnClickListener { finish() }
-        findViewById<View>(R.id.settings_root).setOnApplyWindowInsetsListener { v, insets ->
-            val i = insets.getInsets(WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-            v.setPadding(i.left, i.top, i.right, i.bottom)
-            WindowInsets.CONSUMED
-        }
+        setTitle(R.string.settings_terminal)
         if (savedInstanceState == null) {
-            supportFragmentManager.beginTransaction().replace(R.id.settings, Fragment()).commit()
+            supportFragmentManager.beginTransaction()
+                .replace(com.android.settingslib.collapsingtoolbar.R.id.content_frame, Fragment())
+                .commit()
         }
     }
 
-    class Fragment : PreferenceFragmentCompat() {
+    class Fragment : SettingsBasePreferenceFragment() {
         /*
          * The containers on or off: the setting of the container service,
          * read and changed through it (off the main thread)
@@ -88,7 +82,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             summary()
             p.setOnPreferenceClickListener {
-                val dialog = MaterialAlertDialogBuilder(requireContext())
+                val dialog = MaterialAlertDialogBuilder(requireContext().material())
                     .setTitle(R.string.pref_meta_key)
                     .setMessage(R.string.pref_meta_key_press)
                     .setNegativeButton(android.R.string.cancel, null)

@@ -87,7 +87,30 @@ class TerminalSettings(context: Context) {
 
     fun user(): String {
         val u = prefs.getString(USER, "user").orEmpty().trim()
-        return if (u.matches(Regex("[a-z_][a-z0-9_.-]{0,31}"))) u else "user"
+        return if (u.matches(USER_NAME)) u else "user"
+    }
+
+    /** The user of the sessions of a container: its own, or that of the Terminal. */
+    fun user(container: String): String =
+        prefs.getString(CONTAINER_USER_PREFIX + container, null)?.trim()
+            ?.takeIf { it.matches(USER_NAME) } ?: user()
+
+    /** Whether the container has a user of its own (or that of the Terminal). */
+    fun hasUser(container: String): Boolean = prefs.contains(CONTAINER_USER_PREFIX + container)
+
+    /** The user of a container; null: that of the Terminal. */
+    fun setUser(container: String, user: String?) {
+        prefs.edit().apply {
+            if (user == null) remove(CONTAINER_USER_PREFIX + container)
+            else putString(CONTAINER_USER_PREFIX + container, user)
+        }.apply()
+    }
+
+    /** Whether the sessions of a container log in, with the password of their user. */
+    fun askLogin(container: String): Boolean = prefs.getBoolean(LOGIN_PREFIX + container, false)
+
+    fun setAskLogin(container: String, ask: Boolean) {
+        prefs.edit().putBoolean(LOGIN_PREFIX + container, ask).apply()
     }
 
     fun scrollback(): Int = prefs.getString(SCROLLBACK, "2000")?.toIntOrNull() ?: 2000
@@ -101,6 +124,9 @@ class TerminalSettings(context: Context) {
 
     companion object {
         const val DESKTOP_PREFIX = "desktop_command."
+        const val CONTAINER_USER_PREFIX = "user."
+        const val LOGIN_PREFIX = "login."
+        val USER_NAME = Regex("[a-z_][a-z0-9_.-]{0,31}")
         const val META_KEY = "meta_key"
         /* Not set: the device's */
         const val META_KEY_DEVICE = -1
