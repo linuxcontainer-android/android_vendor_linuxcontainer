@@ -55,10 +55,33 @@ It also needs, in the manifest:
    in WM Shell (`linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION`), for
    the titles and icons of the Wayland windows.
 
+## Containers and their networks
+
+The containers are unprivileged: each has a user namespace of its own, its
+ids 0-65535 being 2000000000 + a block of 100000 of the host. Its root is
+root over the container only.
+
+Each container has one of three networks (its settings, or `lcctl network`):
+
+ - **shared**: Android's. Nothing to set up; its services cannot bind ports
+   below 1024 (the network is not the container's), and the DNS is the
+   service's, on 127.0.0.53.
+ - **isolated**: none, its loopback only.
+ - **private**: its own, eth0 on a bridge of Android that the virtual
+   tethering of Android serves (addresses by DHCP, DNS, NAT to the network in
+   use). The bridge has the name the tethering serves when none is given,
+   `avf_tap_fixed`: on a device where the Terminal of AVF runs its virtual
+   machines, both would want it.
+
+With an isolated or a private network, ports of Android can be forwarded to
+ports of the container (`ports=8080:80,2222:22`, TCP): the service listens on
+Android's and connects to 127.0.0.1 of the container.
+
 ## What the device needs
 
- - a kernel with namespaces (mount, PID, UTS, IPC), cgroup v2 and loop
-   devices;
+ - a kernel with namespaces (user, mount, PID, UTS, IPC, cgroup, network),
+   idmapped mounts on ext4 (5.12 or later), cgroup v2, loop devices, and,
+   for private networks, veth and bridge;
  - for the GPU in the containers: a DRM render node (`/dev/dri/renderD128`)
    the containers' Mesa supports, and minigbm as the gralloc (the compositor
    wraps the programs' dmabufs in minigbm handles).

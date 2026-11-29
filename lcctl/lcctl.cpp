@@ -104,6 +104,7 @@ void Usage() {
             "       lcctl create NAME SIZE_MB < ROOTFS.tar\n"
             "       lcctl delete NAME\n"
             "       lcctl resize NAME SIZE_MB\n"
+            "       lcctl network NAME shared|isolated|private\n"
             "       lcctl config NAME [minimal|image] [MEMORY_MB SWAP_MB PIDS]\n");
 }
 
@@ -169,11 +170,18 @@ int main(int argc, char** argv) {
         if (argc > 3) {
             if (int r = Check(svc->setConfig(name, config))) return r;
         }
-        printf("init=%s memory=%lld MB swap=%lld MB pids=%d\n",
+        printf("init=%s memory=%lld MB swap=%lld MB pids=%d network=%s\n",
                config.imageInit ? "image" : "minimal",
                static_cast<long long>(config.memoryMaxBytes >> 20),
-               static_cast<long long>(config.swapMaxBytes >> 20), config.pidsMax);
+               static_cast<long long>(config.swapMaxBytes >> 20), config.pidsMax,
+               config.network.c_str());
         return 0;
+    }
+    if (cmd == "network" && argc == 4) {
+        ::aidl::linuxcontainer::ContainerConfig config;
+        if (int r = Check(svc->getConfig(name, &config))) return r;
+        config.network = argv[3];
+        return Check(svc->setConfig(name, config));
     }
     if (cmd == "create" && argc == 4) {
         /* The root filesystem from stdin: a file, or a pipe (xz -dc ... |) */

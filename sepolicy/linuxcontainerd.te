@@ -84,6 +84,25 @@ allowxperm linuxcontainerd devpts:chr_file ioctl { TIOCSPTLCK TIOCGPTN TIOCSWINS
 # DNS of the containers on 127.0.0.53, through the resolver of Android
 net_domain(linuxcontainerd)
 allow linuxcontainerd self:udp_socket { create bind read write getattr };
+# The private networks of the containers: a bridge and a veth pair for each
+# (rtnetlink), as the root of Android; the loopback of a network namespace of
+# a container, as its root
+allow linuxcontainerd self:capability net_admin;
+# Forwarded ports: listening on Android's, connecting in the container's
+# network namespace (a thread of the service enters it)
+allow linuxcontainerd self:tcp_socket { create_socket_perms_no_ioctl listen accept };
+allow linuxcontainerd node:tcp_socket node_bind;
+allow linuxcontainerd port_type:tcp_socket name_bind;
+allow linuxcontainerd port_type:tcp_socket name_connect;
+# Making a bridge or a veth asks for their modules: built in, nothing to load
+dontaudit linuxcontainerd self:capability sys_module;
+allow linuxcontainerd self:cap_userns net_admin;
+allow linuxcontainerd self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_read nlmsg_write };
+allowxperm linuxcontainerd self:netlink_route_socket nlmsg { RTM_NEWLINK RTM_DELLINK RTM_GETLINK };
+allow linuxcontainerd self:udp_socket ioctl;
+allowxperm linuxcontainerd self:udp_socket ioctl { SIOCGIFFLAGS SIOCSIFFLAGS SIOCGIFINDEX };
+allow linuxcontainerd self:unix_dgram_socket { create ioctl };
+allowxperm linuxcontainerd self:unix_dgram_socket ioctl SIOCGIFINDEX;
 allow linuxcontainerd node:udp_socket node_bind;
 allow linuxcontainerd port:udp_socket name_bind;
 unix_socket_connect(linuxcontainerd, dnsproxyd, netd)

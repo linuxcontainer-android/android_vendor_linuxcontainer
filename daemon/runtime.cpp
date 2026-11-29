@@ -20,6 +20,7 @@
 #include "runtime.h"
 
 #include "config.h"
+#include "net.h"
 
 #include <errno.h>
 #include <stdarg.h>
@@ -120,20 +121,6 @@ bool BindDevice(const std::string& dev, const char* name) {
     int fd = open(dst.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
     if (fd >= 0) close(fd);
     return MountOrLog((std::string("/dev/") + name).c_str(), dst, nullptr, MS_BIND);
-}
-
-/*
- * Capabilities a container process must not have: they act on the host as a
- * whole (kernel modules, clock, reboot, raw I/O, MAC policy, kexec, BPF...).
- */
-void DropHostCapabilities() {
-    static const int kDrop[] = {
-            CAP_SYS_MODULE, CAP_SYS_RAWIO,  CAP_SYS_TIME,   CAP_SYS_BOOT,
-            CAP_MAC_ADMIN,  CAP_MAC_OVERRIDE, CAP_SYSLOG,   CAP_WAKE_ALARM,
-            CAP_BLOCK_SUSPEND, CAP_AUDIT_CONTROL, CAP_SYS_PACCT, CAP_BPF,
-            CAP_PERFMON,    CAP_LINUX_IMMUTABLE,
-    };
-    for (int cap : kDrop) prctl(PR_CAPBSET_DROP, cap, 0, 0, 0);
 }
 
 /*
@@ -273,7 +260,7 @@ void StartConsoleRelay(int master) {
  * directory, "."), sysfs on it already
  */
 bool SetupRootfs(const std::string& root, const std::string& hostname, bool image_init,
-                 int* console_master) {
+                 const std::string& network, int* console_master) {
     const unsigned long kNoExec = MS_NOSUID | MS_NODEV | MS_NOEXEC;
     MountOrLog("proc", root + "/proc", "proc", kNoExec);
     /*
@@ -325,10 +312,12 @@ bool SetupRootfs(const std::string& root, const std::string& hostname, bool imag
     MountOrLog("tmpfs", root + "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 
     /*
-     * The network is the one of Android, which has no resolv.conf to share:
-     * linuxcontainerd answers DNS on 127.0.0.53 through the resolver of Android
+     * The network of Android, which has no resolv.conf to share:
+     * linuxcontainerd answers DNS on 127.0.0.53 through the resolver of
+     * Android. A private network has its DNS from DHCP, as the image does it.
      */
-    WriteFile(root + "/etc/resolv.conf", "nameserver 127.0.0.53\noptions edns0 trust-ad\n");
+    if (network == "shared")
+        WriteFile(root + "/etc/resolv.conf", "nameserver 127.0.0.53\noptions edns0 trust-ad\n");
     WriteFile(root + "/etc/hostname", hostname + "\n");
     WriteFile(root + "/etc/hosts",
               "127.0.0.1\tlocalhost\n127.0.1.1\t" + hostname + "\n::1\t\tlocalhost ip6-localhost\n");
@@ -427,7 +416,7 @@ static std::string FindImageInit(char* kind) {
  * BusyBox...), in the domain of the container's programs, told that it runs
  * in a container (container=, as LXC does). It manages its own cgroup subtree.
  */
-static void ExecImageInit(const std::string& init, char kind) {
+static void ExecImageInit(const std::string& init, char kind, const std::string& network) {
     if (SelinuxEnabled() && SetDomain("u:r:linuxcontainer:s0") < 0 && errno != EINVAL) {
         Log("setcon linuxcontainer: %s", strerror(errno));
         return;
@@ -446,8 +435,14 @@ static void ExecImageInit(const std::string& init, char kind) {
      * a terminal of the user). In a container systemd takes such options as
      * the kernel command line.
      */
-    if (kind == kInitSystemd) {
-        execl(init.c_str(), init.c_str(), "--log-target=console",
+    /* configfs and debugfs: the kernel's, which an unprivileged container cannot mount */
+#define LC_MASK_KERNEL_FS "systemd.mask=sys-kernel-config.mount", "systemd.mask=sys-kernel-debug.mount"
+    if (kind == kInitSystemd && network == "private") {
+        /* Its own network: networkd (DHCP on eth0) and resolved, as anywhere */
+        execl(init.c_str(), init.c_str(), "--log-target=console", LC_MASK_KERNEL_FS,
+              "systemd.mask=console-getty.service", nullptr);
+    } else if (kind == kInitSystemd) {
+        execl(init.c_str(), init.c_str(), "--log-target=console", LC_MASK_KERNEL_FS,
               "systemd.mask=systemd-networkd.service", "systemd.mask=systemd-networkd.socket",
               "systemd.mask=systemd-networkd-wait-online.service",
               /* The DNS of the containers is the service's, on 127.0.0.53 */
@@ -532,7 +527,8 @@ bool PrepareRoot(int user, int mnt, int net, const std::string& image, const std
 
 /* The PID 1 of the container, once the supervisor is done with its root */
 [[noreturn]] void ContainerMain(const std::string& root, const std::string& hostname,
-                                int service_fd, bool image_init, int console_fd) {
+                                int service_fd, bool image_init, int console_fd,
+                                const std::string& network) {
     /*
      * Into its root while still the root of Android, whose directories lead
      * there; then the root of its own user namespace, for good
@@ -547,15 +543,27 @@ bool PrepareRoot(int user, int mnt, int net, const std::string& image, const std
     }
     /* Gone with its supervisor (set after the change of ids, which clears it) */
     prctl(PR_SET_PDEATHSIG, SIGKILL);
+    /*
+     * The usual umask, not the service's (077, from init): what it makes in
+     * /run (/run/systemd) is for every user of the container
+     */
+    umask(022);
     /* The system call: bionic caches the PID, which clone3() does not update */
     if (syscall(SYS_getpid) != 1) {
         Log("the init must run as PID 1 of a new PID namespace");
         _exit(2);
     }
-    /* The init keeps -1000: an OOM in the container kills its programs, not the container */
+    /*
+     * Its capabilities stay whole: they are the ones of its user namespace,
+     * over its own namespaces and files; those over the system (modules, the
+     * clock, BPF, raw I/O...) the kernel checks in Android's, where it has none.
+     * The init keeps -1000: an OOM in the container kills its programs, not the
+     * container.
+     */
     int console_master = -1;
-    if (!SetupRootfs(".", hostname, image_init, &console_master)) _exit(1);
-    DropHostCapabilities();
+    if (!SetupRootfs(".", hostname, image_init, network, &console_master)) _exit(1);
+    /* A network of its own: its loopback, which it is the administrator of */
+    if (network != "shared" && !LoopbackUp()) Log("loopback: %s", strerror(errno));
 
     /* Its stdio was the daemon's: input from nowhere, output to the console (logcat) */
     int null = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -579,7 +587,7 @@ bool PrepareRoot(int user, int mnt, int net, const std::string& image, const std
     close(root_fd);
     close(service_fd);
     /* If the image's init cannot start, the minimal one keeps the container up */
-    if (!init.empty()) ExecImageInit(init, kind);
+    if (!init.empty()) ExecImageInit(init, kind, network);
     InitLoop();
 }
 
@@ -610,7 +618,7 @@ std::vector<int> RecvFds(int sock, void* data, size_t len, size_t max_fds) {
 int RunContainerInit(int argc, char** argv) {
     if (argc != 11) {
         Log("usage: --init IMAGE MOUNTPOINT HOSTNAME SERVICE_FD minimal|image CONSOLE_FD "
-            "IDMAP_BASE CGROUP_FD shared|own");
+            "IDMAP_BASE CGROUP_FD shared|isolated|private");
         return 2;
     }
     const std::string image = argv[2];
@@ -621,7 +629,8 @@ int RunContainerInit(int argc, char** argv) {
     int console_fd = atoi(argv[7]);
     uint32_t base = static_cast<uint32_t>(strtoul(argv[8], nullptr, 10));
     int cgroup_fd = atoi(argv[9]);
-    const bool own_net = strcmp(argv[10], "shared") != 0;
+    const std::string network = argv[10];
+    const bool own_net = network != "shared";
     if (base < kIdmapFirst) {
         Log("invalid idmap base %s", argv[8]);
         return 2;
@@ -659,7 +668,7 @@ int RunContainerInit(int argc, char** argv) {
         char go_byte;
         if (read(go[0], &go_byte, 1) != 1) _exit(1);
         close(go[0]);
-        ContainerMain(root, hostname, service_fd, image_init, console_fd);
+        ContainerMain(root, hostname, service_fd, image_init, console_fd, network);
     }
     close(ns_sock[1]);
     close(go[0]);
@@ -677,8 +686,16 @@ int RunContainerInit(int argc, char** argv) {
         Log("namespaces of the container: %s", strerror(errno));
         return fail();
     }
-    if (!WriteIdMaps(pid, base) ||
-        !PrepareRoot(ns[kNsUser], ns[kNsMnt], own_net ? ns[kNsNet] : -1, image, root))
+    if (!WriteIdMaps(pid, base)) return fail();
+    /*
+     * A private network: its link to Android's bridge, while the supervisor is
+     * still in Android's network namespace (PrepareRoot leaves it)
+     */
+    if (network == "private" &&
+        !CreateContainerLink("lcv" + std::to_string((base - kIdmapFirst) / kIdmapStride),
+                             ns[kNsNet]))
+        return fail();
+    if (!PrepareRoot(ns[kNsUser], ns[kNsMnt], own_net ? ns[kNsNet] : -1, image, root))
         return fail();
     /* Its PID and namespaces for the service, then it goes on (and says when it is ready) */
     if (!SendFds(service_fd, &pid, sizeof(pid), ns) || write(go[1], "g", 1) != 1) return fail();
@@ -795,8 +812,7 @@ int RunAttach(int argc, char** argv) {
             Log("root of the container: %s", strerror(errno));
             _exit(1);
         }
-        DropHostCapabilities();
-
+    
         /*
          * The programs of the container run in their own domain: Android lets
          * no domain be entered through them, so the session moves there now

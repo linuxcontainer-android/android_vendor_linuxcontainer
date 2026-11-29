@@ -37,6 +37,7 @@
 #include "cgroup.h"
 #include "config.h"
 #include "files.h"
+#include "forward.h"
 #include "runtime.h"
 
 namespace linuxcontainerd {
@@ -446,7 +447,7 @@ Status LinuxContainerService::start(const std::string& name) {
     std::string console_arg = std::to_string(console_wr.get());
     std::string base_arg = std::to_string(base);
     std::string cgroup_arg = std::to_string(cgroup.get());
-    std::string net_arg = "shared";
+    std::string net_arg = config.network;
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
                           image.data(), mount_point.data(), const_cast<char*>(name.c_str()),
                           fd_arg.data(), init_arg.data(), console_arg.data(), base_arg.data(),
@@ -514,6 +515,10 @@ Status LinuxContainerService::start(const std::string& name) {
         ScopedFsId as_root(base, base);
         c.display = CreateDisplaySocket(c.root.get());
     }
+    /* Its forwarded ports, with a network of its own */
+    std::vector<Forward> forwards;
+    if (config.network != "shared" && ParseForwards(config.ports, &forwards) && !forwards.empty())
+        forwarder_.Start(name, c.ns[kNsNet].get(), forwards);
     SetState(name, ContainerState::RUNNING);
     return Status::ok();
 }
@@ -850,6 +855,8 @@ Status LinuxContainerService::getConfig(
     out->memoryMaxBytes = config.limits.memory_max;
     out->swapMaxBytes = config.limits.swap_max;
     out->pidsMax = static_cast<int32_t>(config.limits.pids_max);
+    out->network = config.network;
+    out->ports = config.ports;
     return Status::ok();
 }
 
@@ -867,6 +874,17 @@ Status LinuxContainerService::setConfig(
     Config config = LoadConfig(ConfigPath(name));  // its owner and users stay
     config.image_init = in.imageInit;
     config.limits = Limits{in.memoryMaxBytes, in.swapMaxBytes, in.pidsMax};
+    if (!in.network.empty()) {
+        if (!ValidNetwork(in.network))
+            return Error(ILinuxContainerService::ERROR_INVALID_STATE,
+                         name + ": invalid network " + in.network);
+        config.network = in.network;
+    }
+    std::vector<Forward> forwards;
+    if (!ParseForwards(in.ports, &forwards))
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE,
+                     name + ": invalid ports " + in.ports);
+    config.ports = FormatForwards(forwards);
     if (!SaveConfig(ConfigPath(name), config))
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": cannot save");
     std::lock_guard<std::mutex> l(mu_);
@@ -1019,6 +1037,7 @@ void LinuxContainerService::Reaper() {
                 if (c.supervisor_pid != pid) continue;
                 c.supervisor_pid = -1;
                 c.init_pid = -1;
+                forwarder_.Stop(name);
                 c.ns.clear();
                 c.root.reset();
                 c.display.reset();

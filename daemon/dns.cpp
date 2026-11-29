@@ -91,6 +91,12 @@ void StartDnsProxy() {
     addr.sin_family = AF_INET;
     addr.sin_port = htons(53);
     inet_pton(AF_INET, kAddress, &addr.sin_addr);
+    /*
+     * SO_REUSEADDR: the DNS of Android's tethering (dnsmasq, which has it too)
+     * listens on 0.0.0.0:53, which this address would otherwise keep it from
+     */
+    int one = 1;
+    if (sock >= 0) setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     if (sock < 0 || bind(sock, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
         PLOG(ERROR) << "dns: cannot listen on " << kAddress << ":53";
         if (sock >= 0) close(sock);

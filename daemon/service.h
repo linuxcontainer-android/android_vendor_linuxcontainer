@@ -13,6 +13,7 @@
 #include <aidl/linuxcontainer/BnLinuxContainerService.h>
 
 #include "files.h"
+#include "forward.h"
 
 namespace linuxcontainerd {
 
@@ -120,6 +121,7 @@ class LinuxContainerService : public BnLinuxContainerService {
         int user;  // its Android user, -1: all
     };
     std::vector<Listener> callbacks_;
+    PortForwarder forwarder_;
     std::atomic<bool> enabled_;
     const int policy_version_;
     bool persist_ = false;  // the service kept running: containers running

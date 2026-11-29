@@ -13,4 +13,15 @@ parcelable ContainerConfig {
     long swapMaxBytes;
     /** Most processes and threads. */
     int pidsMax;
+    /**
+     * Its network: "shared" (Android's), "isolated" (none: loopback only) or
+     * "private" (its own, behind Android's, as a tethered device). Applies at
+     * the next start.
+     */
+    @utf8InCpp String network;
+    /**
+     * Ports of Android forwarded to ports of the container (TCP), with a
+     * network of its own: "8080:80,2222:22". Applies at the next start.
+     */
+    @utf8InCpp String ports;
 }

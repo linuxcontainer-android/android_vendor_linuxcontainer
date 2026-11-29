@@ -4,5 +4,7 @@
     <privapp-permissions package="linuxcontainer.terminal">
         <permission name="linuxcontainer.permission.MANAGE_LINUX_CONTAINERS" />
         <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+        <!-- The private networks of the containers: Android's virtual tethering -->
+        <permission name="android.permission.TETHER_PRIVILEGED" />
     </privapp-permissions>
 </permissions>

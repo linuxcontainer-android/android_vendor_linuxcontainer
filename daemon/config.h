@@ -15,6 +15,8 @@ struct Config {
     Limits limits;
     int owner = 0;                   // the Android user it belongs to
     int idmap = -1;                  // its range of host ids (IdmapBase), -1 until it has one
+    std::string network = "shared";  // shared, isolated or private (ValidNetwork)
+    std::string ports;               // forwarded ports: 8080:80,2222:22 (ParseForwards)
     std::vector<std::string> users;  // its users with a home, as last seen running
 };
 
@@ -22,6 +24,10 @@ struct Config {
 Config LoadConfig(const std::string& path);
 
 bool SaveConfig(const std::string& path, const Config& config);
+
+inline bool ValidNetwork(const std::string& n) {
+    return n == "shared" || n == "isolated" || n == "private";
+}
 
 /*
  * The ids of the host the ids 0-65535 of a container are: from 2000000000, a

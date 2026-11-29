@@ -81,6 +81,40 @@
                 android:inputType="number" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <!-- Its network: at the next start -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/network_layout"
+            style="?attr/textInputOutlinedExposedDropdownMenuStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="@string/network">
+
+            <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                android:id="@+id/network"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="none" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <!-- Ports of Android forwarded to it: with a network of its own -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/ports_layout"
+            style="?attr/textInputOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="@string/ports"
+            app:helperText="@string/ports_help"
+            app:placeholderText="8080:80, 2222:22">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/ports"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <!-- The size of its filesystem: changed with the container stopped -->
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/disk_layout"

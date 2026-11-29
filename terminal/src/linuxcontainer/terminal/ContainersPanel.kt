@@ -272,6 +272,18 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
             val stopped = item.state == ContainerState.STOPPED || item.state == ContainerState.ERROR
             disk.isEnabled = stopped && item.size > 0
             if (!stopped) diskLayout.helperText = activity.getString(R.string.disk_size_stop_first)
+            /* Its network, by the names the service knows */
+            val network = form.findViewById<AutoCompleteTextView>(R.id.network)
+            val networkLabels = NETWORKS.map { activity.getString(it.second) }
+            network.setAdapter(ArrayAdapter(activity, android.R.layout.simple_list_item_1,
+                    networkLabels))
+            var chosenNetwork = config.network?.takeIf { n -> NETWORKS.any { it.first == n } }
+                ?: "shared"
+            network.setText(networkLabels[NETWORKS.indexOfFirst { it.first == chosenNetwork }], false)
+            network.setOnItemClickListener { _, _, pos, _ -> chosenNetwork = NETWORKS[pos].first }
+            /* Its forwarded ports, as the user writes them: "8080:80, 2222:22" */
+            val ports = form.findViewById<EditText>(R.id.ports)
+            ports.setText(config.ports.orEmpty().replace(",", ", "))
             MaterialAlertDialogBuilder(activity)
                 .setIcon(R.drawable.ic_settings)
                 .setTitle(activity.getString(R.string.settings_title, item.name))
@@ -283,6 +295,8 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                         memoryMaxBytes = parse(memory) shl 20
                         swapMaxBytes = parse(swap) shl 20
                         pidsMax = parse(pids).toInt()
+                        this.network = chosenNetwork
+                        this.ports = ports.text.toString().replace(" ", "")
                     }
                     val newGb = parse(disk)
                     if (disk.isEnabled && newGb > 0 && newGb != gb) resize(item, newGb)
@@ -290,6 +304,10 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                         withContext(Dispatchers.IO) { service.setConfig(item.name, c) }
                         if (running && c.imageInit != config.imageInit) {
                             Snackbar.make(root, R.string.restart_for_init, Snackbar.LENGTH_LONG)
+                                .show()
+                        } else if (running && (c.network != config.network ||
+                                    c.ports != config.ports.orEmpty())) {
+                            Snackbar.make(root, R.string.restart_for_network, Snackbar.LENGTH_LONG)
                                 .show()
                         }
                     }
@@ -528,6 +546,12 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
         /* Sizes in decimal GB, as Android shows them (Formatter) */
         const val GB = 1_000_000_000L
         val BUSY = 0xFFFFA000.toInt()
+
+        /* The networks of a container: its name for the service, and the one shown */
+        val NETWORKS = listOf(
+            "shared" to R.string.network_shared,
+            "isolated" to R.string.network_isolated,
+            "private" to R.string.network_private)
 
         /* Releases that are not the stable one of their distribution */
         val DEVELOPMENT = setOf(

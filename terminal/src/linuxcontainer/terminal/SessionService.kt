@@ -12,6 +12,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
+import android.net.TetheringManager
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Binder
@@ -95,12 +96,20 @@ class SessionService : Service(), TerminalSessionClient {
      */
     private val running = mutableSetOf<String>()
     private var states: ILinuxContainerService? = null
+    /*
+     * The running containers with a private network: Android's virtual
+     * tethering serves their bridge while there is one
+     */
+    private val privateNetworks = mutableSetOf<String>()
+    private var tethering = false
+
     private val stateCallback = object : ILinuxContainerCallback.Stub() {
         override fun onStateChanged(name: String, state: Int) {
             scope.launch {
                 val changed = if (state == ContainerState.RUNNING) running.add(name)
                               else running.remove(name)
                 if (changed) updateForeground()
+                updateNetwork(name, state == ContainerState.RUNNING)
             }
         }
 
@@ -126,10 +135,57 @@ class SessionService : Service(), TerminalSessionClient {
             states = found.first
             running.addAll(found.second)
             updateForeground()
+            for (name in found.second) updateNetwork(name, true)
         }
     }
 
+    /* A container started or stopped: the tethering of the private networks follows */
+    private suspend fun updateNetwork(name: String, up: Boolean) {
+        if (up) {
+            val service = states ?: return
+            val network = withContext(Dispatchers.IO) {
+                try {
+                    service.getConfig(name).network
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (network == "private") privateNetworks.add(name)
+        } else {
+            privateNetworks.remove(name)
+        }
+        setTethering(privateNetworks.isNotEmpty())
+    }
+
+    /*
+     * Virtual tethering on the bridge of the containers (linuxcontainerd names
+     * it as the tethering expects): addresses, DHCP, DNS and NAT by Android
+     */
+    private fun setTethering(on: Boolean) {
+        if (on == tethering) return
+        val tm = getSystemService(TetheringManager::class.java) ?: return
+        tethering = on
+        if (!on) {
+            tm.stopTethering(TetheringManager.TETHERING_VIRTUAL)
+            Log.i(TAG, "private networks: tethering off")
+            return
+        }
+        val request = TetheringManager.TetheringRequest.Builder(TetheringManager.TETHERING_VIRTUAL)
+            .build()
+        tm.startTethering(request, mainExecutor, object : TetheringManager.StartTetheringCallback {
+            override fun onTetheringStarted() {
+                Log.i(TAG, "private networks: tethering on")
+            }
+
+            override fun onTetheringFailed(error: Int) {
+                Log.w(TAG, "private networks: tethering failed, error $error")
+                tethering = false
+            }
+        })
+    }
+
     override fun onDestroy() {
+        setTethering(false)
         scope.cancel()
         states?.let { service ->
             CoroutineScope(Dispatchers.IO).launch {

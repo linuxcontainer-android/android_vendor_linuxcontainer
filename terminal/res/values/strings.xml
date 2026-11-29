@@ -103,4 +103,12 @@
     <string name="state_resizing">Resizing</string>
     <string name="disk_size_stop_first">Stop the container to change its disk size</string>
     <string name="disk_size_too_small">At least %1$s: its files take that much</string>
+    <string name="network">Network</string>
+    <string name="network_shared">Shared with Android</string>
+    <string name="network_isolated">Isolated (no network)</string>
+    <string name="network_private">Private (behind Android, as a tethered device)</string>
+    <string name="restart_for_network">The new network applies when the container starts again.</string>
+    <string name="network_shared_ports">Ports below 1024 need a private network</string>
+    <string name="ports">Forwarded ports</string>
+    <string name="ports_help">Port of Android:port of the container, with an isolated or private network</string>
 </resources>

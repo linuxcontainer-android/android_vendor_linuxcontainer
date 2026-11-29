@@ -49,13 +49,30 @@ allow linuxcontainer self:cap_userns {
     chown dac_override dac_read_search fowner fsetid kill setgid setuid
     setpcap net_bind_service net_raw sys_chroot audit_write sys_resource sys_admin
 };
-dontaudit linuxcontainer self:cap_userns { mknod setfcap net_admin sys_ptrace };
+dontaudit linuxcontainer self:cap_userns { mknod setfcap sys_ptrace };
+# The administrator of its own network (isolated, private): its loopback,
+# eth0 (systemd-networkd), its routes. Over a network namespace it does not
+# own (Android's, when shared) the kernel grants it nothing.
+allow linuxcontainer self:cap_userns net_admin;
+allow linuxcontainer self:netlink_route_socket nlmsg_write;
+allowxperm linuxcontainer self:netlink_route_socket nlmsg {
+    RTM_NEWADDR RTM_DELADDR RTM_NEWROUTE RTM_DELROUTE RTM_NEWLINK RTM_SETLINK
+    RTM_NEWNEIGH RTM_DELNEIGH RTM_NEWRULE RTM_DELRULE RTM_GETRULE
+};
+# DHCP on eth0 (systemd-networkd, udhcpc): packet sockets
+allow linuxcontainer self:packet_socket { create_socket_perms_no_ioctl ioctl };
+allowxperm linuxcontainer self:packet_socket ioctl { SIOCGIFINDEX SIOCGIFHWADDR SIOCGIFFLAGS SIOCGIFMTU };
 # The sandboxing of systemd (ProtectKernelLogs=, ProtectHostname=...): mounts
 # over the files of the container's own /proc and devpts, in its own mount
 # namespace. Over /proc Android allows them to init only: systemd goes
 # without them, as it did with privileged containers.
 dontaudit linuxcontainer proc_type:file mounton;
 allow linuxcontainer proc:filesystem remount;
+# ...read-only remounts of sysfs and of its cgroups (ProtectSystem=,
+# ProtectControlGroups=: systemd-resolved, systemd-networkd)
+allow linuxcontainer { sysfs cgroup_v2 }:filesystem remount;
+# The command line of the kernel is Android's (networkd and resolved look)
+dontaudit linuxcontainer proc_cmdline:file r_file_perms;
 allow linuxcontainer devpts:filesystem unmount;
 # ...and BPF (RestrictFileSystems=, IPAddressDeny=), which Android keeps to
 # its loader: systemd goes without
@@ -64,7 +81,8 @@ dontaudit linuxcontainer self:bpf { map_create map_read map_write prog_load prog
 allow linuxcontainer sysfs_net:dir r_dir_perms;
 allow linuxcontainer sysfs_net:file r_file_perms;
 r_dir_file(linuxcontainer, sysfs_apparmor)
-allow linuxcontainer sysfs_apparmor:file ioctl;
+# isatty() of glibc (TCGETS2) on files that are no terminals: no is the answer
+dontaudit linuxcontainer { sysfs_apparmor proc_cpuinfo }:file ioctl;
 # journald looks for the kernel log, which is Android's
 dontaudit linuxcontainer proc_kmsg:file getattr;
 # The /proc files of a session entering the container, still in the domain of
@@ -171,7 +189,6 @@ allowxperm linuxcontainer tmpfs:{ file dir } ioctl { 0x0001-0xffff };
 allow linuxcontainer tmpfs:dir ioctl;
 allow linuxcontainer proc_net:file r_file_perms;
 dontaudit linuxcontainer tmpfs:{ chr_file blk_file } create;
-dontaudit linuxcontainer self:netlink_route_socket nlmsg_write;
 dontaudit linuxcontainer proc:file write;
 dontaudit linuxcontainer unlabeled:filesystem getattr;
 
@@ -184,7 +201,14 @@ dontaudit linuxcontainer self:bpf prog_load;
 # User namespaces of their own (systemd: PrivateUsers=, the sandboxes of
 # browsers), within the user namespace of the container
 allow linuxcontainer self:user_namespace create;
-dontaudit linuxcontainer self:netlink_generic_socket create;
+# Generic netlink (systemd-networkd): over the devices of the container's own
+# network namespace; Android's need net_admin there, which it has not
+allow linuxcontainer self:netlink_generic_socket create_socket_perms_no_ioctl;
+# Reboot and poweroff end the container (its PID namespace), not the device
+allow linuxcontainer self:cap_userns sys_boot;
+# The link settings of eth0 (systemd-networkd): reading them; changing them
+# takes net_admin over the device's namespace
+allowxperm linuxcontainer self:udp_socket ioctl SIOCETHTOOL;
 # Requests to change addresses, routes and links may be sent: the kernel
 # refuses them anyway (no net_admin), and systemd 257 aborts when the request
 # cannot even be sent
