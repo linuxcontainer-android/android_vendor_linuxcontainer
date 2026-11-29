@@ -62,6 +62,13 @@ allowxperm linuxcontainer self:netlink_route_socket nlmsg {
 # DHCP on eth0 (systemd-networkd, udhcpc): packet sockets
 allow linuxcontainer self:packet_socket { create_socket_perms_no_ioctl ioctl };
 allowxperm linuxcontainer self:packet_socket ioctl { SIOCGIFINDEX SIOCGIFHWADDR SIOCGIFFLAGS SIOCGIFMTU };
+# What an interface is, on any socket: wicked (openSUSE) asks its name on a unix one
+allow linuxcontainer self:unix_dgram_socket ioctl;
+allowxperm linuxcontainer self:unix_dgram_socket ioctl { SIOCGIFNAME SIOCGIFINDEX SIOCGIFHWADDR SIOCGIFFLAGS SIOCGIFMTU };
+# Probed: a terminal on /proc/uptime (netconfig); the RTCs (systemd) and
+# loop devices (umount) of Android
+dontaudit linuxcontainer proc_uptime:file ioctl;
+dontaudit linuxcontainer { sysfs_rtc sysfs_loop }:dir search;
 # The sandboxing of systemd (ProtectKernelLogs=, ProtectHostname=...): mounts
 # over the files of the container's own /proc and devpts, in its own mount
 # namespace. Over /proc Android allows them to init only: systemd goes
@@ -138,9 +145,12 @@ allow linuxcontainer proc_overcommit_memory:file r_file_perms;
 r_dir_file(linuxcontainer, sysfs_zram)
 allow linuxcontainer device:chr_file getattr;
 # Probed, optional: io_uring (libuv falls back to the usual system calls),
-# unlabeled /proc and /sys files (huge pages)
+# /sys files (huge pages)
 dontaudit linuxcontainer self:io_uring allowed;
-dontaudit linuxcontainer { unlabeled sysfs }:file r_file_perms;
+dontaudit linuxcontainer sysfs:file r_file_perms;
+# Unlabeled too: the files of the namespaces (/proc/*/ns), which systemd opens
+# (machine-id-commit, ProtectSystem...), and the huge pages ones
+allow linuxcontainer unlabeled:file { getattr open read };
 
 # systemd as the init of a container (an option of each container): it mounts
 # the filesystems of a system (tmpfs for /run/user, the fuse control
@@ -218,7 +228,11 @@ dontaudit linuxcontainer { null_device zero_device random_device }:chr_file seta
 # The generators of systemd run in a namespace of their own, where it remounts
 # the devpts of the container (its own instance)
 allow linuxcontainer devpts:filesystem remount;
-dontaudit linuxcontainer { proc_security proc_sysrq proc_net }:file rw_file_perms;
+dontaudit linuxcontainer { proc_security proc_sysrq }:file rw_file_perms;
+# The network settings of its own network (wicked, networkd: arp_notify,
+# disable_ipv6...). Those of Android's, with the shared network, belong to
+# its initial namespaces: the kernel keeps them from the container's root.
+allow linuxcontainer proc_net:file w_file_perms;
 dontaudit linuxcontainer proc_net:dir r_dir_perms;
 # journald reads the host name, logind and udev watch /run and /dev (inotify)
 allow linuxcontainer proc_hostname:file r_file_perms;
@@ -227,7 +241,8 @@ allow linuxcontainer { linuxcontainer_file tmpfs }:file { watch watch_reads };
 # logind (and udev clients) listen to the kernel's device events
 allow linuxcontainer self:netlink_kobject_uevent_socket { create_socket_perms_no_ioctl read };
 allow linuxcontainer self:unix_stream_socket ioctl;
-allowxperm linuxcontainer self:unix_stream_socket ioctl { TCGETS 0x542a };
+# Whether a socket is a terminal: programs ask it of their output (the kernel answers ENOTTY)
+allowxperm linuxcontainer self:unix_stream_socket ioctl { TCGETS TIOCGPGRP 0x542a };
 dontaudit linuxcontainer self:capability sys_ptrace;
 dontaudit linuxcontainer proc_meminfo:file ioctl;
 dontaudit linuxcontainer proc_pid_max:file write;

@@ -91,6 +91,93 @@ void WriteFile(const std::string& path, const std::string& content) {
     close(fd);
 }
 
+/* The DNS of the shared network: linuxcontainerd's, on 127.0.0.53 */
+constexpr char kResolvConf[] = "nameserver 127.0.0.53\noptions edns0 trust-ad\n";
+constexpr char kOurResolvLink[] = "../run/linuxcontainer/resolv.conf";
+
+std::string ReadSmallFile(const std::string& path) {
+    int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return "";
+    char buf[512];
+    ssize_t n = read(fd, buf, sizeof(buf));
+    close(fd);
+    return n > 0 ? std::string(buf, n) : "";
+}
+
+void MakeDirs(const std::string& path) {
+    for (size_t i = 1; (i = path.find('/', i)) != std::string::npos; i++)
+        mkdir(path.substr(0, i).c_str(), 0755);
+    mkdir(path.c_str(), 0755);
+}
+
+/*
+ * The network of Android, which has no resolv.conf to share: linuxcontainerd
+ * answers DNS on 127.0.0.53 through the resolver of Android. The image keeps
+ * its own resolv.conf: ours is in /run, over it (a file of the image) or where
+ * its link leads (into /run, as for systemd-resolved). A network of its own
+ * has its DNS from DHCP, as the image does it.
+ *
+ * Ours left in the image (written there by earlier versions, or linked to for
+ * want of a resolv.conf) is taken back: what manages it in the image has its
+ * link again, or makes it.
+ */
+void SetupResolvConf(const std::string& root, const std::string& network) {
+    const std::string path = root + "/etc/resolv.conf";
+    struct stat st;
+    bool exists = lstat(path.c_str(), &st) == 0;
+    char link[256];
+    ssize_t n = exists && S_ISLNK(st.st_mode) ? readlink(path.c_str(), link, sizeof(link) - 1) : -1;
+    bool ours = (exists && S_ISREG(st.st_mode) && ReadSmallFile(path) == kResolvConf) ||
+                (n > 0 && std::string(link, n) == kOurResolvLink);
+    if (ours) {
+        unlink(path.c_str());
+        exists = false;
+        /* What manages it in the image: systemd-resolved, netconfig (openSUSE) */
+        const std::pair<const char*, const char*> managers[] = {
+                {"/usr/lib/systemd/systemd-resolved", "../run/systemd/resolve/stub-resolv.conf"},
+                {"/lib/systemd/systemd-resolved", "../run/systemd/resolve/stub-resolv.conf"},
+                {"/usr/sbin/netconfig", "../run/netconfig/resolv.conf"},
+                {"/sbin/netconfig", "../run/netconfig/resolv.conf"},
+        };
+        for (const auto& [manager, target] : managers) {
+            if (access((root + manager).c_str(), F_OK) == 0) {
+                exists = symlink(target, path.c_str()) == 0;
+                lstat(path.c_str(), &st);
+                break;
+            }
+        }
+    }
+    if (network != "shared") return;
+
+    if (exists && S_ISLNK(st.st_mode)) {
+        char target[256];
+        ssize_t n = readlink(path.c_str(), target, sizeof(target) - 1);
+        std::string to(target, n > 0 ? n : 0);
+        if (to.starts_with("/run/")) to = to.substr(5);
+        else if (to.starts_with("../run/")) to = to.substr(7);
+        else to.clear();
+        /* Into /run, a tmpfs just made: ours is written where the link leads */
+        if (!to.empty() && to.find("..") == std::string::npos) {
+            size_t slash = to.find_last_of('/');
+            if (slash != std::string::npos) MakeDirs(root + "/run/" + to.substr(0, slash));
+            WriteFile(root + "/run/" + to, kResolvConf);
+            return;
+        }
+        exists = false;
+    }
+    const std::string file = root + "/run/linuxcontainer/resolv.conf";
+    MakeDirs(root + "/run/linuxcontainer");
+    WriteFile(file, kResolvConf);
+    if (exists && S_ISREG(st.st_mode)) {
+        MountOrLog(file.c_str(), path, nullptr, MS_BIND);
+        return;
+    }
+    /* No resolv.conf in the image, or a link out of /run: ours is linked to */
+    unlink(path.c_str());
+    if (symlink(kOurResolvLink, path.c_str()) < 0)
+        Log("symlink %s: %s", path.c_str(), strerror(errno));
+}
+
 /*
  * SELinux without libselinux (not for an APEX): whether it is on, and the
  * domain of the process, which is what setcon() does
@@ -309,15 +396,18 @@ bool SetupRootfs(const std::string& root, const std::string& hostname, bool imag
               "ProtectKernelLogs=no\n"
               "ProtectKernelTunables=no\n"
               "ProtectHostname=no\n");
+    /*
+     * netplan (Ubuntu) has udev reload its rules once it has written the
+     * configuration of systemd-networkd; a container has no udev.
+     */
+    mkdir((root + "/run/systemd/system/netplan-configure.service.d").c_str(), 0755);
+    WriteFile(root + "/run/systemd/system/netplan-configure.service.d/10-linuxcontainer.conf",
+              "# Linux Container Framework: no udev in a container\n"
+              "[Service]\n"
+              "ExecStartPost=\n");
     MountOrLog("tmpfs", root + "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 
-    /*
-     * The network of Android, which has no resolv.conf to share:
-     * linuxcontainerd answers DNS on 127.0.0.53 through the resolver of
-     * Android. A private network has its DNS from DHCP, as the image does it.
-     */
-    if (network == "shared")
-        WriteFile(root + "/etc/resolv.conf", "nameserver 127.0.0.53\noptions edns0 trust-ad\n");
+    SetupResolvConf(root, network);
     WriteFile(root + "/etc/hostname", hostname + "\n");
     WriteFile(root + "/etc/hosts",
               "127.0.0.1\tlocalhost\n127.0.1.1\t" + hostname + "\n::1\t\tlocalhost ip6-localhost\n");
@@ -445,6 +535,12 @@ static void ExecImageInit(const std::string& init, char kind, const std::string&
         execl(init.c_str(), init.c_str(), "--log-target=console", LC_MASK_KERNEL_FS,
               "systemd.mask=systemd-networkd.service", "systemd.mask=systemd-networkd.socket",
               "systemd.mask=systemd-networkd-wait-online.service",
+              /* wicked (openSUSE) would wait for an eth0 there is not, without end */
+              "systemd.mask=wicked.service", "systemd.mask=wickedd.service",
+              "systemd.mask=wickedd-nanny.service", "systemd.mask=wickedd-auto4.service",
+              "systemd.mask=wickedd-dhcp4.service", "systemd.mask=wickedd-dhcp6.service",
+              "systemd.mask=NetworkManager.service",
+              "systemd.mask=NetworkManager-wait-online.service",
               /* The DNS of the containers is the service's, on 127.0.0.53 */
               "systemd.mask=systemd-resolved.service",
               "systemd.mask=console-getty.service", nullptr);
