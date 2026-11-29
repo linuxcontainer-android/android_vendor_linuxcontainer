@@ -3,7 +3,6 @@ package linuxcontainer.terminal
 
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.os.ServiceSpecificException
 import android.text.format.Formatter
 import android.util.Log
 import android.view.LayoutInflater
@@ -58,8 +57,8 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
         /** A tab of this window on a container. */
         fun openTerminal(container: String)
 
-        /** A tab of this window on a container, as one of its users. */
-        fun openTerminalAs(container: String, user: String)
+        /** A tab of this window on a container, as one of its users (null: with a login prompt). */
+        fun openTerminalAs(container: String, user: String?)
 
         /** A tab of this window running COMMAND, a desktop, in the container: it shows in a window. */
         fun openDesktop(container: String, command: String)
@@ -211,8 +210,40 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
             adapter.notifyDataSetChanged()
             empty.setText(R.string.no_container)
             empty.visibility = if (listed.isEmpty()) View.VISIBLE else View.GONE
+            refreshDesktops(service, listed)
         }
     }
+
+    /*
+     * The desktop sessions of the running containers, listed once each time
+     * they run (their files are read only then), kept for when they do not
+     */
+    private val desktopsListed = mutableSetOf<String>()
+
+    private fun refreshDesktops(service: ILinuxContainerService, listed: List<Item>) {
+        desktopsListed.retainAll(listed.filter { it.state == ContainerState.RUNNING }.map { it.name }.toSet())
+        val settings = TerminalSettings(activity)
+        val toList = listed.filter { it.state == ContainerState.RUNNING && it.name !in desktopsListed }
+        if (toList.isEmpty()) return
+        toList.forEach { desktopsListed += it.name }
+        background {
+            withContext(Dispatchers.IO) {
+                toList.forEach {
+                    try {
+                        DesktopSessions.refresh(activity, service, it.name, settings.user(it.name))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "desktops of ${it.name}", e)
+                    }
+                }
+            }
+            adapter.notifyDataSetChanged()
+        }
+    }
+
+    /* A desktop to run: unknown (never listed) is tried; known, it needs one, or a command set */
+    private fun hasDesktop(name: String): Boolean =
+        TerminalSettings(activity).desktopCommand(name).isNotEmpty() ||
+            DesktopSessions.cached(activity, name)?.isNotEmpty() ?: true
 
     /* From the window (it listens to SessionService) */
 
@@ -248,6 +279,7 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                         if (item.state == ContainerState.RUNNING) service.stop(item.name)
                         service.deleteContainer(item.name)
                         Distributions.forget(activity, item.name)
+                        DesktopSessions.forget(activity, item.name)
                     }
                     refresh()
                 }
@@ -257,7 +289,7 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
 
     /*
      * The desktop of a container in a window: its command as set, or the first
-     * desktop installed in it (the container started to look)
+     * Wayland session installed in it (the container started to look)
      */
     private fun openDesktop(item: Item) {
         val service = containers ?: return
@@ -266,23 +298,42 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
             val command = settings.desktopCommand(item.name).ifEmpty {
                 withContext(Dispatchers.IO) {
                     if (service.getState(item.name) != ContainerState.RUNNING) service.start(item.name)
-                    val user = settings.user()
-                    DESKTOPS.firstOrNull { (path, _) ->
-                        try {
-                            service.statFile(item.name, user, path)
-                            true
-                        } catch (e: ServiceSpecificException) {
-                            false
-                        }
-                    }?.second.orEmpty()
+                    DesktopSessions.refresh(activity, service, item.name, settings.user(item.name))
+                        .firstOrNull()?.command.orEmpty()
                 }
             }
             if (command.isEmpty()) {
                 Snackbar.make(root, activity.getString(R.string.desktop_none, item.name),
                         Snackbar.LENGTH_LONG).show()
+                adapter.notifyDataSetChanged()
             } else {
                 host.openDesktop(item.name, command)
             }
+        }
+    }
+
+    /* The desktop sessions of a container in a menu, to run one */
+    private fun chooseDesktop(item: Item, anchor: View) {
+        val service = containers ?: return
+        val settings = TerminalSettings(activity)
+        background {
+            val sessions = withContext(Dispatchers.IO) {
+                if (service.getState(item.name) != ContainerState.RUNNING) service.start(item.name)
+                DesktopSessions.refresh(activity, service, item.name, settings.user(item.name))
+            }
+            if (sessions.isEmpty()) {
+                Snackbar.make(root, activity.getString(R.string.desktop_none, item.name),
+                        Snackbar.LENGTH_LONG).show()
+                adapter.notifyDataSetChanged()
+                return@background
+            }
+            val menu = android.widget.PopupMenu(activity, anchor)
+            sessions.forEachIndexed { i, d -> menu.menu.add(0, i, i, d.name) }
+            menu.setOnMenuItemClickListener {
+                host.openDesktop(item.name, sessions[it.itemId].command)
+                true
+            }
+            menu.show()
         }
     }
 
@@ -393,6 +444,12 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                 activity.startActivity(ContainerSettingsActivity.intent(activity, item.name))
             }
             h.desktop.setOnClickListener { openDesktop(item) }
+            h.desktop.isEnabled = hasDesktop(item.name)
+            /* A long press: which desktop session */
+            h.desktop.setOnLongClickListener { v ->
+                chooseDesktop(item, v)
+                true
+            }
             h.delete.setOnClickListener { confirmDelete(item) }
             h.itemView.setOnClickListener(
                 if (busyWith) null else View.OnClickListener { host.openTerminal(item.name) })
@@ -406,13 +463,5 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
         /* Sizes in decimal GB, as Android shows them (Formatter) */
         const val GB = 1_000_000_000L
         val BUSY = 0xFFFFA000.toInt()
-
-        /* The desktops looked for, by their program, and the command of each */
-        val DESKTOPS = listOf(
-            "/usr/bin/startplasma-wayland" to "startplasma-wayland",
-            "/usr/bin/labwc" to "labwc",
-            "/usr/bin/sway" to "sway",
-            "/usr/bin/weston" to "weston")
-
     }
 }

@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- A new container: NewContainerActivity fills the choices from the images of linuxcontainers.org -->
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory
+        android:title="@string/new_container_system"
+        app:iconSpaceReserved="false">
+        <ListPreference
+            android:key="distribution"
+            android:persistent="false"
+            android:title="@string/distribution"
+            android:summary="@string/loading_images"
+            app:iconSpaceReserved="false" />
+        <ListPreference
+            android:key="version"
+            android:persistent="false"
+            android:title="@string/version"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+        <!-- How much the image to download is, for the release chosen -->
+        <Preference
+            android:key="download"
+            android:persistent="false"
+            android:selectable="false"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:title="@string/new_container_container"
+        app:iconSpaceReserved="false">
+        <EditTextPreference
+            android:key="name"
+            android:persistent="false"
+            android:title="@string/container_name"
+            app:iconSpaceReserved="false" />
+        <com.android.settingslib.widget.SliderPreference
+            android:key="size"
+            android:persistent="false"
+            android:title="@string/disk_size"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <!-- The users: NewContainerActivity lists them between these -->
+    <PreferenceCategory
+        android:key="users"
+        android:title="@string/pref_container_users"
+        app:iconSpaceReserved="false">
+        <Preference
+            android:key="add_user"
+            android:persistent="false"
+            android:order="1000"
+            android:title="@string/add_user"
+            android:icon="@drawable/ic_add" />
+        <EditTextPreference
+            android:key="root_password"
+            android:persistent="false"
+            android:order="2000"
+            android:title="@string/root_password"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:title="@string/pref_container_start"
+        app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
+            android:key="image_init"
+            android:persistent="false"
+            android:title="@string/use_image_init"
+            android:summary="@string/use_image_init_summary"
+            android:defaultValue="true"
+            app:iconSpaceReserved="false" />
+        <linuxcontainer.terminal.AutoLoginPreference
+            android:key="auto_login"
+            android:persistent="false"
+            android:title="@string/auto_login"
+            app:iconSpaceReserved="false" />
+        <ListPreference
+            android:key="network"
+            android:persistent="false"
+            android:title="@string/network"
+            android:entries="@array/network_names"
+            android:entryValues="@array/network_values"
+            android:defaultValue="shared"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+</PreferenceScreen>

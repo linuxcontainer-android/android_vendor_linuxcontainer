@@ -116,6 +116,12 @@
             android:orientation="horizontal">
 
             <Button
+                android:id="@+id/start_stop"
+                style="?attr/materialIconButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+
+            <Button
                 android:id="@+id/open"
                 style="?attr/materialIconButtonStyle"
                 android:layout_width="wrap_content"
@@ -123,12 +129,6 @@
                 android:contentDescription="@string/open"
                 android:tooltipText="@string/open"
                 app:icon="@drawable/ic_terminal" />
-
-            <Button
-                android:id="@+id/start_stop"
-                style="?attr/materialIconButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
 
             <Button
                 android:id="@+id/desktop"

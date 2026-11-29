@@ -124,6 +124,8 @@ android_app {
         // The settings screens as those of Android (collapsing toolbar, expressive groups)
         "SettingsLibCollapsingToolbarBaseActivity",
         "SettingsLibSettingsTheme",
+        "SettingsLibSliderPreference",
+        "SettingsLibTwoTargetPreference",
     ],
     jni_libs: [
         "liblinuxterminal_jni",

@@ -256,7 +256,18 @@ class SessionService : Service(), TerminalSessionClient {
      * the notification and to the listeners; once done, a tab of the main
      * window sets it up (sudo, the user) and a notification says it is ready.
      */
-    fun createContainer(image: LxcImages.Image, name: String, sizeBytes: Long) {
+    /** A user of a new container: its password none if empty. */
+    class NewUser(val name: String, val password: String, val admin: Boolean)
+
+    /**
+     * The settings of a new container, made once it is created: its init,
+     * network, users, the password of root (none if empty), and the user its
+     * sessions log in as (null: they start with a login prompt).
+     */
+    class Setup(val imageInit: Boolean, val network: String, val users: List<NewUser>,
+                val rootPassword: String, val autoLogin: String?)
+
+    fun createContainer(image: LxcImages.Image, name: String, sizeBytes: Long, setup: Setup) {
         if (name in creations) return
         Distributions.remember(this, name, image.distribution)
         val creation = Creation(name).apply { status = getString(R.string.downloading_short) }
@@ -277,11 +288,11 @@ class SessionService : Service(), TerminalSessionClient {
                                     else getString(R.string.unpacking_mb, mb), -1)
                         })
                 }
+                progress(creation, getString(R.string.configuring), -1)
+                val warnings = withContext(Dispatchers.IO) { configure(name, setup) }
                 creations.remove(name)
                 creationsChanged()
-                notifyCreated(name, null)
-                /* First start: sudo and the user, then the user's shell */
-                openSession(MAIN_WINDOW, name, "root", setupCommand())
+                notifyCreated(name, null, warnings)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -312,7 +323,7 @@ class SessionService : Service(), TerminalSessionClient {
     }
 
     /* Done (message null) or failed: a notification that stays */
-    private fun notifyCreated(name: String, message: String?) {
+    private fun notifyCreated(name: String, message: String?, warnings: List<String> = emptyList()) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL_CREATED,
                 getString(R.string.channel_created), NotificationManager.IMPORTANCE_DEFAULT))
@@ -320,8 +331,11 @@ class SessionService : Service(), TerminalSessionClient {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setAutoCancel(true)
         if (message == null) {
+            val text = if (warnings.isEmpty()) getString(R.string.created_text)
+                       else warnings.joinToString("\n")
             b.setContentTitle(getString(R.string.created_title, name))
-                .setContentText(getString(R.string.created_text))
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(PendingIntent.getActivity(this, 1, mainWindowIntent(),
                         PendingIntent.FLAG_IMMUTABLE))
         } else {
@@ -338,10 +352,59 @@ class SessionService : Service(), TerminalSessionClient {
             .setClass(this, TerminalActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
 
-    private fun setupCommand(): String {
-        val script = resources.openRawResource(R.raw.setup).use { String(it.readBytes()) }
-        return "USER_NAME=" + TerminalSettings(this).user() + "\n" + script +
-            "\nexec su -l \"\$USER_NAME\"\n"
+    /*
+     * A new container set up as asked, in the background: its settings, then
+     * its users (the container runs for that, and stops again). What did not
+     * work is said in the notification.
+     */
+    private fun configure(name: String, setup: Setup): List<String> {
+        val warnings = mutableListOf<String>()
+        val service = ContainerService.on() ?: return listOf(getString(R.string.containers_off))
+        val settings = TerminalSettings(this)
+        try {
+            val config = service.getConfig(name)
+            config.imageInit = setup.imageInit
+            config.network = setup.network
+            service.setConfig(name, config)
+        } catch (e: Exception) {
+            warnings += e.message ?: e.toString()
+        }
+        settings.setAskLogin(name, setup.autoLogin == null)
+        settings.setUser(name, setup.autoLogin)
+        if (setup.users.isEmpty() && setup.rootPassword.isEmpty()) return warnings
+        val running = service.getState(name) == ContainerState.RUNNING
+        try {
+            for (u in setup.users) {
+                try {
+                    ContainerUsers.add(service, name, u.name, u.password, false)
+                } catch (e: ContainerUsers.Failed) {
+                    warnings += getString(R.string.user_not_created, u.name, e.message)
+                    continue
+                }
+                if (u.admin) {
+                    try {
+                        ContainerUsers.setAdmin(service, name, u.name, true)
+                    } catch (e: ContainerUsers.Failed) {
+                        warnings += getString(R.string.user_not_admin, u.name, e.message)
+                    }
+                }
+            }
+            if (setup.rootPassword.isNotEmpty()) {
+                ContainerUsers.setRootPassword(service, name, setup.rootPassword)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "set up $name", e)
+            warnings += e.message ?: e.toString()
+        } finally {
+            if (!running) {
+                try {
+                    service.stop(name)
+                } catch (e: Exception) {
+                    // stopped or gone
+                }
+            }
+        }
+        return warnings
     }
 
     /** Whether sessions are being opened for a window. */
@@ -373,14 +436,19 @@ class SessionService : Service(), TerminalSessionClient {
     /** The container of a session, or null. */
     fun containerOf(session: TerminalSession): String? = entryOf(session)?.container
 
-    /** The Linux user of a session. */
-    fun userOf(session: TerminalSession): String? = entryOf(session)?.user
+    /** The Linux user of a session (null: it started with a login prompt). */
+    fun userOf(session: TerminalSession): String? = entryOf(session)?.user?.ifEmpty { null }
 
     /**
      * Opens a new session for WINDOW on CONTAINER, starting it if needed, for
      * USER (null: the usual one), running COMMAND (null: a login shell).
      */
-    fun openSession(window: Int, container: String?, user: String?, command: String?) {
+    /*
+     * USER: as that user; null, as the settings of the container say (its
+     * automatic login, or a login prompt). LOGIN: a login prompt whatever they say.
+     */
+    fun openSession(window: Int, container: String?, user: String?, command: String?,
+                    login: Boolean = false) {
         openingCount[window] = (openingCount[window] ?: 0) + 1
         scope.launch {
             val settings = TerminalSettings(this@SessionService)
@@ -398,10 +466,11 @@ class SessionService : Service(), TerminalSessionClient {
                     }
                     val who = user ?: settings.user(container)
                     /* With a login, as on a console: login (as root) asks the user and its password */
-                    val login = command == null && settings.askLogin(container)
+                    val prompt = command == null &&
+                        (login || (user == null && settings.askLogin(container)))
                     Result.success(service.openTerminal(container,
-                            if (login) "root" else who, if (login) "exec login" else command,
-                            80, 24) to who)
+                            if (prompt) "root" else who, if (prompt) "exec login" else command,
+                            80, 24) to (if (prompt) "" else who))
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

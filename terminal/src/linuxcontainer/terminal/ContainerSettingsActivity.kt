@@ -19,6 +19,7 @@ import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import com.android.settingslib.collapsingtoolbar.CollapsingToolbarBaseActivity
 import com.android.settingslib.widget.SettingsBasePreferenceFragment
+import com.android.settingslib.widget.SliderPreference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlin.math.max
@@ -60,6 +61,7 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
         private var config = ContainerConfig()
         private var used = -1L
         private var size = -1L
+        private var stopped = false
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             name = requireArguments().getString(EXTRA_NAME)!!
@@ -77,6 +79,9 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 val s = withContext(Dispatchers.IO) { ContainerService.get() }
                     ?: throw IllegalStateException(getString(R.string.containers_unavailable))
                 val (c, usage) = withContext(Dispatchers.IO) {
+                    stopped = s.getState(name).let {
+                        it == ContainerState.STOPPED || it == ContainerState.ERROR
+                    }
                     s.getConfig(name) to s.getDiskUsage(name)
                 }
                 service = s
@@ -98,18 +103,42 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
         private fun show() {
             val ctx = requireContext()
             pref<SwitchPreferenceCompat>(IMAGE_INIT).isChecked = config.imageInit
-            pref<EditTextPreference>(MEMORY).text = (config.memoryMaxBytes shr 20).toString()
-            pref<EditTextPreference>(SWAP).text = (config.swapMaxBytes shr 20).toString()
-            pref<EditTextPreference>(PIDS).text = config.pidsMax.toString()
+            slider(MEMORY, (config.memoryMaxBytes shr 20).toInt(), R.string.size_mb_value)
+            slider(SWAP, (config.swapMaxBytes shr 20).toInt(), R.string.size_mb_value)
+            slider(PIDS, config.pidsMax, 0)
             pref<ListPreference>(NETWORK).value = config.network ?: "shared"
             pref<EditTextPreference>(PORTS).text = config.ports.orEmpty().replace(",", ", ")
-            pref<EditTextPreference>(DESKTOP).text = TerminalSettings(ctx).desktopCommand(name)
-            pref<Preference>(DISK).summary = if (size > 0) {
-                getString(R.string.usage_of, Formatter.formatShortFileSize(ctx, max(0L, used)),
-                        Formatter.formatShortFileSize(ctx, size))
-            } else {
-                null
+            desktops(TerminalSettings(ctx).desktopCommand(name))
+            showDisk()
+        }
+
+        /*
+         * The size of the disk: from what its files take (not below it) to its
+         * size and the space free on the device; changed with the container stopped
+         */
+        private fun showDisk() {
+            val ctx = context ?: return
+            val disk = pref<DiskSliderPreference>(DISK)
+            if (size <= 0) {
+                disk.isEnabled = false
+                return
             }
+            /* In steps of 500 MB: the floor what the files take (up), the top what is free */
+            val free = android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
+            val usedSteps = maxOf(1L, (maxOf(0L, used) + DISK_STEP - 1) / DISK_STEP).toInt()
+            val sizeSteps = maxOf(1L, Math.round(size / DISK_STEP.toDouble())).toInt()
+            val maxSteps = maxOf(sizeSteps, usedSteps + 1, ((size + free) / DISK_STEP).toInt())
+            disk.max = maxSteps
+            disk.min = 0
+            disk.setSliderIncrement(1)
+            disk.setShowSliderValue(true)
+            disk.setLabelFormater { v -> String.format("%.1f GB", v * DISK_STEP / GB.toDouble()) }
+            disk.floor = usedSteps
+            disk.value = sizeSteps.coerceIn(usedSteps, maxSteps)
+            disk.isEnabled = stopped
+            val sizes = getString(R.string.disk_used_of, Formatter.formatShortFileSize(ctx, size),
+                    Formatter.formatShortFileSize(ctx, maxOf(0L, used)))
+            disk.summary = if (stopped) sizes else sizes + " · " + getString(R.string.disk_size_stop_first)
         }
 
         private fun setup() {
@@ -117,23 +146,16 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 it.inputType = InputType.TYPE_CLASS_NUMBER
                 it.setSelection(it.text.length)
             }
-            for (key in listOf(MEMORY, SWAP)) {
-                pref<EditTextPreference>(key).apply {
-                    setOnBindEditTextListener(numeric)
-                    setSummaryProvider { getString(R.string.size_mb, (it as EditTextPreference).text) }
-                }
-            }
-            pref<EditTextPreference>(PIDS).apply {
-                setOnBindEditTextListener(numeric)
-                setSummaryProvider { (it as EditTextPreference).text }
-            }
+            /* The limits on sliders: memory and swap up to that of the device, by 64 MB */
+            val ram = (requireContext().getSystemService(android.app.ActivityManager::class.java)
+                .let { am -> android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) } }
+                .totalMem shr 20).toInt()
+            sliderRange(MEMORY, MIN_MEMORY_MB, ram, MB_STEP)
+            sliderRange(SWAP, 0, ram, MB_STEP)
+            sliderRange(PIDS, MIN_PIDS, MAX_PIDS, PIDS_STEP)
             pref<EditTextPreference>(PORTS).setSummaryProvider {
                 (it as EditTextPreference).text?.takeIf { t -> t.isNotBlank() }
                     ?: getString(R.string.none_set)
-            }
-            pref<EditTextPreference>(DESKTOP).setSummaryProvider {
-                (it as EditTextPreference).text?.takeIf { t -> t.isNotBlank() }
-                    ?: getString(R.string.found_automatically)
             }
 
             /* Each change goes to the service; the preference shows it once it took */
@@ -141,17 +163,17 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 change(restart = true) { imageInit = v as Boolean }
                 false
             }
-            pref<EditTextPreference>(MEMORY).setOnPreferenceChangeListener { _, v ->
-                (v as String).trim().toLongOrNull()?.let { mb -> change { memoryMaxBytes = mb shl 20 } }
-                false
+            pref<SliderPreference>(MEMORY).setOnPreferenceChangeListener { _, v ->
+                change { memoryMaxBytes = (v as Int).toLong() shl 20 }
+                true
             }
-            pref<EditTextPreference>(SWAP).setOnPreferenceChangeListener { _, v ->
-                (v as String).trim().toLongOrNull()?.let { mb -> change { swapMaxBytes = mb shl 20 } }
-                false
+            pref<SliderPreference>(SWAP).setOnPreferenceChangeListener { _, v ->
+                change { swapMaxBytes = (v as Int).toLong() shl 20 }
+                true
             }
-            pref<EditTextPreference>(PIDS).setOnPreferenceChangeListener { _, v ->
-                (v as String).trim().toIntOrNull()?.let { n -> change { pidsMax = n } }
-                false
+            pref<SliderPreference>(PIDS).setOnPreferenceChangeListener { _, v ->
+                change { pidsMax = v as Int }
+                true
             }
             pref<ListPreference>(NETWORK).setOnPreferenceChangeListener { _, v ->
                 change(restart = true) { network = v as String }
@@ -162,12 +184,29 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 false
             }
             /* The desktop is a setting of the app */
-            pref<EditTextPreference>(DESKTOP).setOnPreferenceChangeListener { _, v ->
+            pref<ListPreference>(DESKTOP).setOnPreferenceChangeListener { _, v ->
                 TerminalSettings(requireContext()).setDesktopCommand(name, v as String)
                 true
             }
-            pref<Preference>(DISK).setOnPreferenceClickListener {
-                resize()
+            /* Released: asked first; not done, the slider goes back to the size */
+            pref<DiskSliderPreference>(DISK).setOnPreferenceChangeListener { p, v ->
+                val steps = v as Int
+                val s = service
+                if (s == null || !stopped || steps < (p as DiskSliderPreference).floor) {
+                    showDisk()
+                    return@setOnPreferenceChangeListener false
+                }
+                val bytes = steps.toLong() * DISK_STEP
+                val ctx = requireContext()
+                MaterialAlertDialogBuilder(ctx.material())
+                    .setTitle(getString(R.string.resize_title, name))
+                    .setMessage(getString(R.string.resize_message,
+                            Formatter.formatShortFileSize(ctx, size),
+                            Formatter.formatShortFileSize(ctx, bytes)))
+                    .setNegativeButton(android.R.string.cancel) { _, _ -> showDisk() }
+                    .setOnCancelListener { showDisk() }
+                    .setPositiveButton(R.string.resize) { _, _ -> doResize(s, bytes) }
+                    .show()
                 true
             }
             pref<Preference>(DELETE).setOnPreferenceClickListener {
@@ -177,16 +216,21 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
 
             /* The users: settings of the app, and the users of the container */
             val settings = TerminalSettings(requireContext())
-            pref<SwitchPreferenceCompat>(ASK_LOGIN).apply {
-                isChecked = settings.askLogin(name)
-                setOnPreferenceChangeListener { _, v ->
-                    settings.setAskLogin(name, v as Boolean)
+            pref<AutoLoginPreference>(AUTO_LOGIN).apply {
+                setOnPreferenceClickListener {
+                    chooseAutoUser()
                     true
                 }
-            }
-            pref<ListPreference>(DEFAULT_USER).setOnPreferenceChangeListener { _, v ->
-                settings.setUser(name, (v as String).ifEmpty { null })
-                true
+                setOnPreferenceChangeListener { _, v ->
+                    if (v as Boolean && autoUser() == null) {
+                        chooseAutoUser()
+                        false
+                    } else {
+                        settings.setAskLogin(name, !v)
+                        showAutoLogin()
+                        true
+                    }
+                }
             }
             pref<Preference>(ADD_USER).setOnPreferenceClickListener {
                 userDialog(null)
@@ -203,7 +247,9 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
             lifecycleScope.launch {
                 val (users, known) = try {
                     withContext(Dispatchers.IO) {
-                        if (s.getState(name) == ContainerState.RUNNING) {
+                        val state = s.getState(name)
+                        stopped = state == ContainerState.STOPPED || state == ContainerState.ERROR
+                        if (state == ContainerState.RUNNING) {
                             ContainerUsers.list(s, name) to true
                         } else {
                             s.listUsers(name).filter { ContainerUsers.validName(it) }
@@ -218,10 +264,53 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                     return@launch
                 }
                 showUsers(users, known)
+                showDisk()
             }
         }
 
         private val userPrefs = mutableListOf<Preference>()
+        /* The users of the container (as last listed) */
+        private var userNames: List<String> = emptyList()
+
+        /*
+         * The user the sessions log in as: the container's (or, never chosen,
+         * the Terminal's); null when it was deleted, to be chosen again
+         */
+        private fun autoUser(): String? {
+            val settings = TerminalSettings(requireContext())
+            return when {
+                settings.hasUser(name) -> settings.user(name)
+                settings.askLogin(name) -> null
+                else -> settings.user()
+            }
+        }
+
+        private fun showAutoLogin() {
+            val settings = TerminalSettings(context ?: return)
+            val user = autoUser()
+            val on = !settings.askLogin(name) && user != null
+            pref<AutoLoginPreference>(AUTO_LOGIN).apply {
+                checked = on
+                summary = if (on) getString(R.string.auto_login_as, user)
+                          else getString(R.string.auto_login_off)
+            }
+        }
+
+        /* Among the users of the container, and root */
+        private fun chooseAutoUser() {
+            val names = userNames + "root"
+            val settings = TerminalSettings(requireContext())
+            MaterialAlertDialogBuilder(requireContext().material())
+                .setTitle(R.string.auto_login_choose)
+                .setSingleChoiceItems(names.toTypedArray(), names.indexOf(autoUser())) { d, i ->
+                    settings.setUser(name, names[i])
+                    settings.setAskLogin(name, false)
+                    showAutoLogin()
+                    d.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
 
         private fun showUsers(users: List<ContainerUsers.User>, known: Boolean) {
             val ctx = context ?: return
@@ -250,16 +339,8 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 category.addPreference(p)
                 userPrefs.add(p)
             }
-            /* Whose the sessions are: the Terminal's user, or one of these */
-            val settings = TerminalSettings(ctx)
-            val names = users.map { it.name } + "root"
-            pref<ListPreference>(DEFAULT_USER).apply {
-                entries = (listOf(getString(R.string.default_user_terminal, settings.user())) + names)
-                    .toTypedArray()
-                entryValues = (listOf("") + names).toTypedArray()
-                value = if (settings.hasUser(name)) settings.user(name) else ""
-            }
-        }
+            userNames = users.map { it.name }
+            showAutoLogin()        }
 
         private fun userActions(u: ContainerUsers.User, known: Boolean) {
             val ctx = requireContext()
@@ -327,7 +408,16 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 .setMessage(R.string.delete_user_message)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.delete) { _, _ ->
-                    op { s -> ContainerUsers.delete(s, name, user) }
+                    val settings = TerminalSettings(requireContext())
+                    val wasAuto = autoUser() == user
+                    op { s ->
+                        ContainerUsers.delete(s, name, user)
+                        /* The user the sessions logged in as is gone: the login is off */
+                        if (wasAuto) {
+                            settings.setUser(name, null)
+                            settings.setAskLogin(name, true)
+                        }
+                    }
                 }
                 .show()
         }
@@ -353,6 +443,74 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                     progress.dismiss()
                 }
                 loadUsers()
+            }
+        }
+
+        private fun sliderRange(key: String, min: Int, max: Int, step: Int) {
+            pref<SliderPreference>(key).apply {
+                /*
+                 * The range, and every value, a whole number of steps (the
+                 * slider insists); the maximum first (the minimum is kept
+                 * below it), and a value in the range until the settings come
+                 */
+                this.max = min + maxOf(1, (max - min) / step) * step
+                this.min = min
+                setSliderIncrement(step)
+                setShowSliderValue(true)
+                value = min
+            }
+        }
+
+        /* A slider at VALUE (to its step), its value as the summary (FORMAT: none, the number) */
+        private fun slider(key: String, value: Int, format: Int) {
+            pref<SliderPreference>(key).apply {
+                val step = maxOf(1, sliderIncrement)
+                val v = (min + Math.round((value - min).toFloat() / step) * step).coerceIn(min, max)
+                this.value = v
+                summary = if (key == PIDS) "$value · " + getString(R.string.pids_limit_summary)
+                          else getString(format, value)
+            }
+        }
+
+        /*
+         * The desktop: the first session found, one of the Wayland sessions of
+         * the container (read while it runs), or the command set before
+         */
+        private fun desktops(current: String) {
+            val s = service ?: return
+            lifecycleScope.launch {
+                val ctx = requireContext().applicationContext
+                val sessions = withContext(Dispatchers.IO) {
+                    try {
+                        if (s.getState(name) == ContainerState.RUNNING) {
+                            DesktopSessions.refresh(ctx, s, name, TerminalSettings(ctx).user(name))
+                        } else {
+                            DesktopSessions.cached(ctx, name).orEmpty()
+                        }
+                    } catch (e: Exception) {
+                        DesktopSessions.cached(ctx, name).orEmpty()
+                    }
+                }
+                val labels = mutableListOf(getString(R.string.desktop_automatic))
+                val values = mutableListOf("")
+                sessions.forEach {
+                    labels += it.name
+                    values += it.command
+                }
+                if (current.isNotEmpty() && current !in values) {
+                    labels += getString(R.string.desktop_custom, current)
+                    values += current
+                }
+                pref<ListPreference>(DESKTOP).apply {
+                    entries = labels.toTypedArray()
+                    entryValues = values.toTypedArray()
+                    value = current
+                    /* Nothing to choose without a desktop (none known, none set) */
+                    isEnabled = sessions.isNotEmpty() || current.isNotEmpty()
+                    val none = getString(R.string.desktop_none_short)
+                    summaryProvider = if (isEnabled) ListPreference.SimpleSummaryProvider.getInstance()
+                                      else androidx.preference.Preference.SummaryProvider<ListPreference> { none }
+                }
             }
         }
 
@@ -402,32 +560,6 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 .show()
         }
 
-        /* The size of the filesystem: with the container stopped, not below its files */
-        private fun resize() {
-            val s = service ?: return
-            val ctx = requireContext()
-            lifecycleScope.launch {
-                val state = withContext(Dispatchers.IO) { s.getState(name) }
-                if (state != ContainerState.STOPPED && state != ContainerState.ERROR) {
-                    message(getString(R.string.disk_size_stop_first))
-                    return@launch
-                }
-                val form = LayoutInflater.from(ctx.material()).inflate(R.layout.number_dialog, null)
-                val field = form.findViewById<EditText>(R.id.number)
-                val gb = max(1L, (size / GB.toDouble()).roundToLong())
-                field.setText(gb.toString())
-                MaterialAlertDialogBuilder(ctx.material())
-                    .setTitle(R.string.disk_size_gb)
-                    .setView(form)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        val newGb = field.text.toString().trim().toLongOrNull() ?: return@setPositiveButton
-                        if (newGb != gb) doResize(s, newGb * GB)
-                    }
-                    .show()
-            }
-        }
-
         private fun doResize(s: ILinuxContainerService, bytes: Long) {
             val ctx = requireContext()
             if (used > 0 && bytes < used) {
@@ -454,6 +586,7 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                     message(e.message ?: e.toString())
                 } finally {
                     progress.dismiss()
+                    showDisk()
                 }
             }
         }
@@ -474,6 +607,7 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                                 if (s.getState(name) == ContainerState.RUNNING) s.stop(name)
                                 s.deleteContainer(name)
                                 Distributions.forget(app, name)
+                                DesktopSessions.forget(app, name)
                             }
                             activity?.finish()
                         } catch (e: CancellationException) {
@@ -495,6 +629,8 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
         private const val TAG = "LinuxTerminal"
         const val EXTRA_NAME = "linuxcontainer.terminal.CONTAINER_NAME"
         private const val GB = 1_000_000_000L
+        /* The disk changes by half a GB */
+        private const val DISK_STEP = 500_000_000L
 
         private const val IMAGE_INIT = "image_init"
         private const val MEMORY = "memory"
@@ -505,9 +641,13 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
         private const val PORTS = "ports"
         private const val DESKTOP = "desktop"
         private const val DELETE = "delete"
+        private const val MIN_MEMORY_MB = 128
+        private const val MB_STEP = 64
+        private const val MIN_PIDS = 64
+        private const val MAX_PIDS = 32768
+        private const val PIDS_STEP = 64
         private const val USERS = "users"
-        private const val DEFAULT_USER = "default_user"
-        private const val ASK_LOGIN = "ask_login"
+        private const val AUTO_LOGIN = "auto_login"
         private const val ADD_USER = "add_user"
 
         fun intent(context: Context, name: String): Intent =

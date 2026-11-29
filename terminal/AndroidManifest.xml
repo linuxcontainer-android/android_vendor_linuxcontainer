@@ -58,7 +58,7 @@
             android:exported="false"
             android:label="@string/new_container"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.LinuxTerminal.Terminal" />
+            android:theme="@style/Theme.SubSettingsBase" />
 
         <activity
             android:name=".SettingsActivity"

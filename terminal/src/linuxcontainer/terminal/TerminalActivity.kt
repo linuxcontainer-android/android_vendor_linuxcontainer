@@ -181,10 +181,10 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
                 s.openSession(window, container, null, null)
             }
 
-            override fun openTerminalAs(container: String, user: String) {
+            override fun openTerminalAs(container: String, user: String?) {
                 val s = service ?: return
                 showMessage(getString(R.string.starting))
-                s.openSession(window, container, user, null)
+                s.openSession(window, container, user, null, login = user == null)
             }
 
             override fun openDesktop(container: String, command: String) {
@@ -329,7 +329,9 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
     private fun newTabAs(anchor: View) {
         val s = service ?: return
         val container = current?.takeIf { !showingContainers }?.let { s.containerOf(it) } ?: return
-        UserChooser.show(this, anchor, container) { user -> s.openSession(window, container, user, null) }
+        UserChooser.show(this, anchor, container) { user ->
+            s.openSession(window, container, user, null, login = user == null)
+        }
     }
 
     /* The containers tab in view: the list instead of the terminal */

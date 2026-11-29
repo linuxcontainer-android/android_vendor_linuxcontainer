@@ -21,19 +21,11 @@
         android:key="users"
         android:title="@string/pref_container_users"
         app:iconSpaceReserved="false">
-        <ListPreference
-            android:key="default_user"
+        <linuxcontainer.terminal.AutoLoginPreference
+            android:key="auto_login"
             android:persistent="false"
             android:order="0"
-            android:title="@string/pref_default_user"
-            app:useSimpleSummaryProvider="true"
-            app:iconSpaceReserved="false" />
-        <SwitchPreferenceCompat
-            android:key="ask_login"
-            android:persistent="false"
-            android:order="1"
-            android:title="@string/pref_ask_login"
-            android:summary="@string/pref_ask_login_summary"
+            android:title="@string/auto_login"
             app:iconSpaceReserved="false" />
         <Preference
             android:key="add_user"
@@ -46,22 +38,23 @@
     <PreferenceCategory
         android:title="@string/pref_container_resources"
         app:iconSpaceReserved="false">
-        <EditTextPreference
+        <com.android.settingslib.widget.SliderPreference
             android:key="memory"
             android:persistent="false"
             android:title="@string/memory_limit"
             app:iconSpaceReserved="false" />
-        <EditTextPreference
+        <com.android.settingslib.widget.SliderPreference
             android:key="swap"
             android:persistent="false"
             android:title="@string/swap_limit"
             app:iconSpaceReserved="false" />
-        <EditTextPreference
+        <com.android.settingslib.widget.SliderPreference
             android:key="pids"
             android:persistent="false"
             android:title="@string/pids_limit"
+            android:summary="@string/pids_limit_summary"
             app:iconSpaceReserved="false" />
-        <Preference
+        <linuxcontainer.terminal.DiskSliderPreference
             android:key="disk"
             android:persistent="false"
             android:title="@string/disk_size"
@@ -90,11 +83,11 @@
     <PreferenceCategory
         android:title="@string/desktop"
         app:iconSpaceReserved="false">
-        <EditTextPreference
+        <ListPreference
             android:key="desktop"
             android:persistent="false"
-            android:title="@string/desktop_command"
-            android:dialogMessage="@string/desktop_command_help"
+            android:title="@string/desktop_session"
+            app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
 

@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <resources>
+    <string-array name="session_mode_names">
+        <item>@string/sessions_as_user</item>
+        <item>@string/sessions_login</item>
+    </string-array>
     <string-array name="network_names">
         <item>@string/network_shared</item>
         <item>@string/network_isolated</item>

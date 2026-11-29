@@ -60,7 +60,7 @@ object ContainerUsers {
         }
     }
 
-    /** A new user, with its home, its password and, if ADMIN, administrator. */
+    /** A new user, with its home, its password (none if empty) and, if ADMIN, administrator. */
     fun add(service: ILinuxContainerService, container: String, name: String, password: String,
             admin: Boolean) {
         require(validName(name))
@@ -68,16 +68,23 @@ object ContainerUsers {
             .append("set -e; ")
             .append("if command -v useradd >/dev/null; then ")
             .append("s=/bin/sh; [ -x /bin/bash ] && s=/bin/bash; useradd -m -s \$s $name; ")
-            .append("else adduser -D $name; fi; ")
-            .append(PASSWORD.replace("NAME", name))
+            .append("else adduser -D $name; fi")
+        if (password.isNotEmpty()) script.append("; ").append(PASSWORD.replace("NAME", name))
         if (admin) script.append("; ").append(ADMIN_ADD.replace("NAME", name))
-        check(run(service, container, script.toString(), password + "\n"), password)
+        check(run(service, container, script.toString(),
+                if (password.isNotEmpty()) password + "\n" else ""), password)
     }
 
     fun setPassword(service: ILinuxContainerService, container: String, name: String,
                     password: String) {
         require(validName(name))
         check(run(service, container, "set -e; " + PASSWORD.replace("NAME", name),
+                password + "\n"), password)
+    }
+
+    /** The password of root (as for any user: chpasswd). */
+    fun setRootPassword(service: ILinuxContainerService, container: String, password: String) {
+        check(run(service, container, "set -e; " + PASSWORD.replace("NAME", "root"),
                 password + "\n"), password)
     }
 
