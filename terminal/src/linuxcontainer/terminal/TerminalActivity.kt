@@ -636,11 +636,16 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
         const val EXTRA_SHOW_CONTAINERS = "linuxcontainer.terminal.SHOW_CONTAINERS"
         /*
          * The shell command of a desktop session: its compositor on the display
-         * for desktops of the container (after the profile, which sets the other)
+         * for desktops of the container (after the profile, which sets the other).
+         * Desktops run their parts as units of the user's systemd (KDE Plasma
+         * does), which outlive the session when it ends unclean (the window or
+         * the app gone): what is left of one before is stopped first, and the
+         * session stops its own as it ends, however it ends.
          */
         fun desktopSession(command: String) =
             "unset DISPLAY; export WAYLAND_DISPLAY=/run/lcf/wayland-desktop XDG_SESSION_TYPE=wayland; " +
-                "exec $command"
+                "stop() { systemctl --user stop graphical-session.target 2>/dev/null; }; " +
+                "stop; trap 'stop; exit' HUP INT TERM; $command; stop"
 
         private const val MIN_FONT_SP = 6f
         private const val MAX_FONT_SP = 40f

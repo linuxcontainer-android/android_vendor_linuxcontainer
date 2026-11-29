@@ -11,6 +11,8 @@
         android:description="@string/permission_description"
         android:protectionLevel="signature|privileged" />
 
+    <!-- The shortcuts of the keyboard for desktops in a window -->
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
     <uses-permission android:name="linuxcontainer.permission.MANAGE_LINUX_CONTAINERS" />
     <!-- The bell of the terminals, when it vibrates -->
     <uses-permission android:name="android.permission.VIBRATE" />

@@ -60,6 +60,10 @@
             android:entries="@array/extra_keys_shown_names"
             android:entryValues="@array/extra_keys_shown_values"
             app:useSimpleSummaryProvider="true" />
+        <Preference
+            android:key="meta_key"
+            android:title="@string/pref_meta_key"
+            android:persistent="false" />
         <ListPreference
             android:key="back_key"
             android:title="@string/pref_back_key"

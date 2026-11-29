@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import kotlin.math.roundToInt
 import linuxcontainer.terminal.R
+import linuxcontainer.terminal.TerminalSettings
 
 /**
  * The Android window of a Wayland toplevel: its surfaces are layers of the
@@ -30,6 +31,8 @@ class WaylandWindowActivity : Activity() {
     private lateinit var view: WaylandView
     private var frameColor = 0
     private lateinit var root: FrameLayout
+    /* The key the programs get as Meta (an Android key code), or KEYCODE_UNKNOWN */
+    private var metaKey = KeyEvent.KEYCODE_UNKNOWN
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +45,12 @@ class WaylandWindowActivity : Activity() {
         }
         toplevel = t
         t.activity = this
+        /* The settings, as the app (another process) last wrote them */
+        @Suppress("DEPRECATION")
+        val prefs = getSharedPreferences(packageName + "_preferences", Context.MODE_MULTI_PROCESS)
+        metaKey = prefs.getInt(TerminalSettings.META_KEY, TerminalSettings.META_KEY_DEVICE).let {
+            if (it == TerminalSettings.META_KEY_DEVICE) TerminalSettings.deviceMetaKey() else it
+        }
         /* A desktop is in pixels: it scales itself (its own settings) */
         density = if (t.desktop) 1f else resources.displayMetrics.density
         frameColor = getColor(android.R.color.system_surface_container_high_dark)
@@ -59,6 +68,11 @@ class WaylandWindowActivity : Activity() {
             WindowInsets.CONSUMED
         }
         setContentView(root)
+        /* A desktop has the shortcuts of the keyboard (Meta, Alt+Tab...): all
+         * but those the system keeps (Home, Overview); a long Esc lets them go */
+        if (t.desktop) {
+            window.attributes = window.attributes.apply { setKeyboardCaptureEnabled(true) }
+        }
         view.requestFocus()
         updateTitle()
         /* Back is Esc for the program (the gesture, or the key) */
@@ -265,6 +279,14 @@ class WaylandWindowActivity : Activity() {
                 releasePointerCapture()
                 return true
             }
+            /* The key chosen as Meta */
+            if (metaKey != KeyEvent.KEYCODE_UNKNOWN && code == metaKey) {
+                if (e.repeatCount == 0 && (e.action == KeyEvent.ACTION_DOWN || e.action == KeyEvent.ACTION_UP)) {
+                    WaylandCompositor.nativeKey(toplevelId, KEY_LEFTMETA, e.action == KeyEvent.ACTION_DOWN,
+                            e.eventTime)
+                }
+                return true
+            }
             /* The keys of the system stay the system's */
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN ||
                     code == KeyEvent.KEYCODE_VOLUME_MUTE || code == KeyEvent.KEYCODE_POWER ||
@@ -297,5 +319,6 @@ class WaylandWindowActivity : Activity() {
         private const val TOUCH_UP = 2
         private const val TOUCH_CANCEL = 3
         private const val KEY_ESC = 1  // evdev
+        private const val KEY_LEFTMETA = 125
     }
 }

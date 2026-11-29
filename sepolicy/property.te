@@ -3,3 +3,8 @@
 # the container service: set by it only (ILinuxContainerService.setEnabled)
 system_internal_prop(linuxcontainer_prop)
 set_prop(linuxcontainerd, linuxcontainer_prop)
+
+# The configuration of the device for the Terminal app (ro.linuxcontainer.*:
+# meta_key, the key its Linux programs get as Meta), which it reads
+system_internal_prop(linuxcontainer_config_prop)
+get_prop(priv_app, linuxcontainer_config_prop)

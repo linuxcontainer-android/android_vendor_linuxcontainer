@@ -36,6 +36,12 @@ the adb shell (debug builds).
     # BoardConfig.mk
     -include vendor/linuxcontainer/BoardConfigLinuxContainer.mk
 
+A keyboard without a Meta (Super) key can give its programs another as
+Meta, such as a key that switches the layout (the Terminal lets the user
+choose another, or none):
+
+    PRODUCT_SYSTEM_EXT_PROPERTIES += ro.linuxcontainer.meta_key=LANGUAGE_SWITCH
+
 The APEX is built from the sources, or taken from a release: put the APEX
 of the release in `prebuilt/linuxcontainer.framework.apex` and set, before
 the inherit-product,

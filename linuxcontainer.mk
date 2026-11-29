@@ -32,3 +32,8 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 # it with every change of the policy an update of the APEX relies on.
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
     ro.linuxcontainer.policy_version=2
+
+# Of the device, set by its makefiles (optional): the key of its keyboard the
+# Linux programs get as Meta (Super), when it has none, as the name of an
+# Android key code (the Terminal app lets the user choose another):
+#   PRODUCT_SYSTEM_EXT_PROPERTIES += ro.linuxcontainer.meta_key=LANGUAGE_SWITCH

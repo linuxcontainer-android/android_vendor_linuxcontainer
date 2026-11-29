@@ -116,4 +116,9 @@
     <string name="desktop_command">Desktop</string>
     <string name="desktop_command_help">The command of a desktop to run in a window (KDE Plasma: startplasma-wayland, labwc, sway…). Empty: the one installed.</string>
     <string name="desktop_none">No desktop in %1$s: install one (KDE Plasma, labwc…) or set its command in the settings</string>
+    <string name="pref_meta_key">Meta key (Super)</string>
+    <string name="pref_meta_key_press">Press the key the Linux programs get as Meta (Super), the key of the menu and the shortcuts of desktops.</string>
+    <string name="pref_meta_key_none">None</string>
+    <string name="pref_meta_key_reset">The device\'s</string>
+    <string name="pref_meta_key_device">%1$s (of the device)</string>
 </resources>

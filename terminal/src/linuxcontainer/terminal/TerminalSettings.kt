@@ -61,6 +61,22 @@ class TerminalSettings(context: Context) {
 
     fun backIsEscape(): Boolean = prefs.getString(BACK_KEY, "escape") == "escape"
 
+    /**
+     * The key the Linux programs get as Meta (Super), as a key code of
+     * Android: as set, or the device's (ro.linuxcontainer.meta_key, the name
+     * of a key code: LANGUAGE_SWITCH); KEYCODE_UNKNOWN for none.
+     */
+    fun metaKey(): Int {
+        val set = prefs.getInt(META_KEY, META_KEY_DEVICE)
+        return if (set == META_KEY_DEVICE) deviceMetaKey() else set
+    }
+
+    fun metaKeyIsDevice(): Boolean = prefs.getInt(META_KEY, META_KEY_DEVICE) == META_KEY_DEVICE
+
+    fun setMetaKey(keyCode: Int) {
+        prefs.edit().putInt(META_KEY, keyCode).apply()
+    }
+
     /** The command of the desktop of a container (empty: the one found in it). */
     fun desktopCommand(container: String): String =
         prefs.getString(DESKTOP_PREFIX + container, "").orEmpty().trim()
@@ -85,6 +101,17 @@ class TerminalSettings(context: Context) {
 
     companion object {
         const val DESKTOP_PREFIX = "desktop_command."
+        const val META_KEY = "meta_key"
+        /* Not set: the device's */
+        const val META_KEY_DEVICE = -1
+
+        /** The Meta key of the device: ro.linuxcontainer.meta_key, or none. */
+        fun deviceMetaKey(): Int {
+            val name = SystemProps.get("ro.linuxcontainer.meta_key").trim()
+            if (name.isEmpty()) return android.view.KeyEvent.KEYCODE_UNKNOWN
+            return android.view.KeyEvent.keyCodeFromString(
+                    if (name.startsWith("KEYCODE_")) name else "KEYCODE_$name")
+        }
         const val FONT_SIZE = "font_size"
         const val FONT = "font"
         const val THEME = "theme"
