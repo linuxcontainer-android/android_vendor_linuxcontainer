@@ -100,6 +100,8 @@ android_app {
     resource_dirs: ["res"],
     manifest: "AndroidManifest.xml",
     platform_apis: true,
+    // Android 17 and later only (as the APEX)
+    min_sdk_version: "37",
     privileged: true,
     // Our own key, not the platform's: the same app installs on any firmware
     certificate: ":linuxcontainer.framework.certificate",

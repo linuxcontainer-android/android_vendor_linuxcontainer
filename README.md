@@ -85,6 +85,8 @@ Android's and connects to 127.0.0.1 of the container.
 
 ## What the device needs
 
+ - Android 17 or later (API level 37): the APEX and the Terminal app
+   install on nothing older;
  - a kernel with namespaces (user, mount, PID, UTS, IPC, cgroup, network),
    idmapped mounts on ext4 (5.12 or later), cgroup v2, loop devices, and,
    for private networks, veth and bridge;
