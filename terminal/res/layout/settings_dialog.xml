@@ -115,6 +115,24 @@
                 android:inputType="text" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <!-- The desktop it runs in a window (a nested compositor): empty, found -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/desktop_layout"
+            style="?attr/textInputOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="@string/desktop_command"
+            app:helperText="@string/desktop_command_help"
+            app:placeholderText="startplasma-wayland">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/desktop_command"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="text" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <!-- The size of its filesystem: changed with the container stopped -->
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/disk_layout"

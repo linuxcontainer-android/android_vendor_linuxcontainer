@@ -131,6 +131,15 @@
                 android:layout_height="wrap_content" />
 
             <Button
+                android:id="@+id/desktop"
+                style="?attr/materialIconButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/desktop"
+                android:tooltipText="@string/desktop"
+                app:icon="@drawable/ic_desktop" />
+
+            <Button
                 android:id="@+id/settings"
                 style="?attr/materialIconButtonStyle"
                 android:layout_width="wrap_content"

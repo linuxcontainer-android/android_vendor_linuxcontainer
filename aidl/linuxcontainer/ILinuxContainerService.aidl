@@ -105,6 +105,12 @@ interface ILinuxContainerService {
      * compositor to accept its clients on. It goes when the container stops.
      */
     ParcelFileDescriptor openDisplay(@utf8InCpp String name);
+    /**
+     * The display for desktops of a running container, /run/lcf/wayland-desktop
+     * in it: a compositor (KWin, labwc...) runs nested on it, as one window
+     * that shows its whole desktop, 1:1 with the pixels of the screen.
+     */
+    ParcelFileDescriptor openDesktopDisplay(@utf8InCpp String name);
 
     /*
      * The users of a container with a home in /home, by uid: read from it

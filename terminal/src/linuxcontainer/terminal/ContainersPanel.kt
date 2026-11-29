@@ -3,6 +3,7 @@ package linuxcontainer.terminal
 
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.os.ServiceSpecificException
 import android.text.format.Formatter
 import android.util.Log
 import android.view.LayoutInflater
@@ -56,6 +57,9 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
 
         /** A tab of this window on a container. */
         fun openTerminal(container: String)
+
+        /** A tab of this window running COMMAND, a desktop, in the container: it shows in a window. */
+        fun openDesktop(container: String, command: String)
     }
 
     /** A row: a container, or one being created (creation set). */
@@ -284,6 +288,10 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
             /* Its forwarded ports, as the user writes them: "8080:80, 2222:22" */
             val ports = form.findViewById<EditText>(R.id.ports)
             ports.setText(config.ports.orEmpty().replace(",", ", "))
+            /* Its desktop: a setting of the app */
+            val settings = TerminalSettings(activity)
+            val desktop = form.findViewById<EditText>(R.id.desktop_command)
+            desktop.setText(settings.desktopCommand(item.name))
             MaterialAlertDialogBuilder(activity)
                 .setIcon(R.drawable.ic_settings)
                 .setTitle(activity.getString(R.string.settings_title, item.name))
@@ -298,6 +306,7 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                         this.network = chosenNetwork
                         this.ports = ports.text.toString().replace(" ", "")
                     }
+                    settings.setDesktopCommand(item.name, desktop.text.toString())
                     val newGb = parse(disk)
                     if (disk.isEnabled && newGb > 0 && newGb != gb) resize(item, newGb)
                     background {
@@ -313,6 +322,37 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                     }
                 }
                 .show()
+        }
+    }
+
+    /*
+     * The desktop of a container in a window: its command as set, or the first
+     * desktop installed in it (the container started to look)
+     */
+    private fun openDesktop(item: Item) {
+        val service = containers ?: return
+        val settings = TerminalSettings(activity)
+        background {
+            val command = settings.desktopCommand(item.name).ifEmpty {
+                withContext(Dispatchers.IO) {
+                    if (service.getState(item.name) != ContainerState.RUNNING) service.start(item.name)
+                    val user = settings.user()
+                    DESKTOPS.firstOrNull { (path, _) ->
+                        try {
+                            service.statFile(item.name, user, path)
+                            true
+                        } catch (e: ServiceSpecificException) {
+                            false
+                        }
+                    }?.second.orEmpty()
+                }
+            }
+            if (command.isEmpty()) {
+                Snackbar.make(root, activity.getString(R.string.desktop_none, item.name),
+                        Snackbar.LENGTH_LONG).show()
+            } else {
+                host.openDesktop(item.name, command)
+            }
         }
     }
 
@@ -484,6 +524,7 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
         val open: MaterialButton = v.findViewById(R.id.open)
         val startStop: MaterialButton = v.findViewById(R.id.start_stop)
         val settings: MaterialButton = v.findViewById(R.id.settings)
+        val desktop: MaterialButton = v.findViewById(R.id.desktop)
         val delete: MaterialButton = v.findViewById(R.id.delete)
     }
 
@@ -532,6 +573,7 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
             h.open.setOnClickListener { host.openTerminal(item.name) }
             h.startStop.setOnClickListener { startStop(item) }
             h.settings.setOnClickListener { showSettings(item) }
+            h.desktop.setOnClickListener { openDesktop(item) }
             h.delete.setOnClickListener { confirmDelete(item) }
             h.itemView.setOnClickListener(
                 if (busyWith) null else View.OnClickListener { host.openTerminal(item.name) })
@@ -556,6 +598,13 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
         /* Releases that are not the stable one of their distribution */
         val DEVELOPMENT = setOf(
             "edge", "snapshot", "unstable", "sisyphus", "forky", "tumbleweed", "10-stream")
+
+        /* The desktops looked for, by their program, and the command of each */
+        val DESKTOPS = listOf(
+            "/usr/bin/startplasma-wayland" to "startplasma-wayland",
+            "/usr/bin/labwc" to "labwc",
+            "/usr/bin/sway" to "sway",
+            "/usr/bin/weston" to "weston")
 
         fun parse(e: EditText): Long = e.text.toString().trim().toLongOrNull() ?: 0
     }

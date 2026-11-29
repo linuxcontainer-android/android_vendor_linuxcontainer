@@ -173,6 +173,12 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
                 showMessage(getString(R.string.starting))
                 s.openSession(window, container, null, null)
             }
+
+            override fun openDesktop(container: String, command: String) {
+                val s = service ?: return
+                showMessage(getString(R.string.starting))
+                s.openSession(window, container, null, desktopSession(command))
+            }
         })
         panel.view().visibility = View.GONE
         screen.addView(panel.view())
@@ -628,6 +634,14 @@ class TerminalActivity : AppCompatActivity(), TerminalViewClient, SessionService
         /* From the quick actions of the launcher: a new session on a container, or the containers */
         const val EXTRA_CONTAINER = "linuxcontainer.terminal.CONTAINER"
         const val EXTRA_SHOW_CONTAINERS = "linuxcontainer.terminal.SHOW_CONTAINERS"
+        /*
+         * The shell command of a desktop session: its compositor on the display
+         * for desktops of the container (after the profile, which sets the other)
+         */
+        fun desktopSession(command: String) =
+            "unset DISPLAY; export WAYLAND_DISPLAY=/run/lcf/wayland-desktop XDG_SESSION_TYPE=wayland; " +
+                "exec $command"
+
         private const val MIN_FONT_SP = 6f
         private const val MAX_FONT_SP = 40f
         private const val MENU_RENAME = 1

@@ -102,8 +102,9 @@ int32_t Surface::Height() const {
 }
 
 Display::Display(const std::string& container, int listen_fd, Callbacks* callbacks,
-                 std::shared_ptr<std::string> keymap, float density, const OutputInfo& output)
-    : container_(container), callbacks_(callbacks), keymap_(std::move(keymap)),
+                 std::shared_ptr<std::string> keymap, float density, const OutputInfo& output,
+                 bool desktop)
+    : container_(container), desktop_(desktop), callbacks_(callbacks), keymap_(std::move(keymap)),
       density_(density), output_(output) {
     if (!g_ahb_format) {
         AHardwareBuffer_Desc d = {};
@@ -241,7 +242,7 @@ void Display::SurfaceCommitted(Surface* s) {
             int w = s->geo_w > 0 ? s->geo_w : s->Width();
             int h = s->geo_h > 0 ? s->geo_h : s->Height();
             callbacks_->ToplevelTitle(t->id, t->title, t->app_id);
-            callbacks_->ToplevelMapped(container_, t->id, w, h);
+            callbacks_->ToplevelMapped(container_, t->id, w, h, desktop_);
         } else if (!s->has_content && t->mapped) {
             t->mapped = false;
             callbacks_->ToplevelUnmapped(t->id);

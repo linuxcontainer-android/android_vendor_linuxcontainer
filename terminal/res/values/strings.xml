@@ -111,4 +111,9 @@
     <string name="network_shared_ports">Ports below 1024 need a private network</string>
     <string name="ports">Forwarded ports</string>
     <string name="ports_help">Port of Android:port of the container, with an isolated or private network</string>
+    <string name="desktop">Desktop</string>
+    <string name="desktop_title">%1$s — desktop</string>
+    <string name="desktop_command">Desktop</string>
+    <string name="desktop_command_help">The command of a desktop to run in a window (KDE Plasma: startplasma-wayland, labwc, sway…). Empty: the one installed.</string>
+    <string name="desktop_none">No desktop in %1$s: install one (KDE Plasma, labwc…) or set its command in the settings</string>
 </resources>

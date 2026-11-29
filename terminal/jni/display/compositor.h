@@ -49,9 +49,10 @@ void SendRelativeMotion(wl_resource* r, uint64_t usec, double dx, double dy);
 /* What Java gets told: implemented in jni.cpp */
 struct Callbacks {
     virtual ~Callbacks() = default;
-    /* A toplevel has its first buffer: open a window for it (sizes logical) */
+    /* A toplevel has its first buffer: open a window for it (sizes logical);
+     * DESKTOP: of the display for desktops (a nested compositor) */
     virtual void ToplevelMapped(const std::string& container, int64_t id, int width,
-                                int height) = 0;
+                                int height, bool desktop) = 0;
     virtual void ToplevelTitle(int64_t id, const std::string& title,
                                const std::string& app_id) = 0;
     /* The toplevel is gone (or unmapped): close its window */
@@ -207,12 +208,15 @@ struct OutputInfo {
 
 class Display {
   public:
+    /* DESKTOP: the display for desktops (nested compositors), one window each */
     Display(const std::string& container, int listen_fd, Callbacks* callbacks,
-            std::shared_ptr<std::string> keymap, float density, const OutputInfo& output);
+            std::shared_ptr<std::string> keymap, float density, const OutputInfo& output,
+            bool desktop);
     ~Display();
 
     bool ok() const { return display_ != nullptr; }
     const std::string& container() const { return container_; }
+    bool desktop() const { return desktop_; }
 
     /* From any thread: runs FN on the thread of the display */
     void Post(std::function<void()> fn);
@@ -281,6 +285,7 @@ class Display {
     void FrameDone(std::vector<wl_resource*> frames, uint32_t time);
 
     std::string container_;
+    bool desktop_;
     Callbacks* callbacks_;
     std::shared_ptr<std::string> keymap_;
     float density_;

@@ -380,7 +380,16 @@ bool SetupRootfs(const std::string& root, const std::string& hostname, bool imag
     symlink("/proc/self/fd/0", (dev + "/stdin").c_str());
     symlink("/proc/self/fd/1", (dev + "/stdout").c_str());
     symlink("/proc/self/fd/2", (dev + "/stderr").c_str());
-    MountOrLog("tmpfs", dev + "/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+    /*
+     * POSIX shared memory (shm_open: wlroots, for one, shares its buffers with
+     * the compositor of the Terminal as files of /dev/shm): with a type of its
+     * own, which the app may read, as it reads memfds. Without the type in the
+     * policy (an older one), with the labels of a tmpfs.
+     */
+    if (!SelinuxEnabled() ||
+        mount("tmpfs", (dev + "/shm").c_str(), "tmpfs", MS_NOSUID | MS_NODEV,
+              "mode=1777,context=u:object_r:linuxcontainer_shm:s0") < 0)
+        MountOrLog("tmpfs", dev + "/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
     MountOrLog("tmpfs", root + "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=755");
     /*
      * The sandboxing of the services of systemd that mounts over the files of

@@ -16,6 +16,7 @@ import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import kotlin.math.roundToInt
+import linuxcontainer.terminal.R
 
 /**
  * The Android window of a Wayland toplevel: its surfaces are layers of the
@@ -41,7 +42,8 @@ class WaylandWindowActivity : Activity() {
         }
         toplevel = t
         t.activity = this
-        density = resources.displayMetrics.density
+        /* A desktop is in pixels: it scales itself (its own settings) */
+        density = if (t.desktop) 1f else resources.displayMetrics.density
         frameColor = getColor(android.R.color.system_surface_container_high_dark)
         view = WaylandView(this)
         root = FrameLayout(this).apply {
@@ -49,7 +51,7 @@ class WaylandWindowActivity : Activity() {
             addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        val margin = (MARGIN_DP * density).roundToInt()
+        val margin = if (t.desktop) 0 else (MARGIN_DP * resources.displayMetrics.density).roundToInt()
         /* Within the bars of the system (full screen), with the margin */
         root.setOnApplyWindowInsetsListener { v, insets ->
             val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -70,7 +72,8 @@ class WaylandWindowActivity : Activity() {
 
     fun updateTitle() {
         val t = toplevel ?: return
-        val title = t.title.ifEmpty { t.appId }.ifEmpty { t.container }
+        val title = if (t.desktop) getString(R.string.desktop_title, t.container)
+                    else t.title.ifEmpty { t.appId }.ifEmpty { t.container }
         setTitle(title)
         /* The caption takes the color of the frame */
         val description = ActivityManager.TaskDescription.Builder().setLabel(title)

@@ -20,6 +20,15 @@ allow linuxcontainer tmpfs:dir create_dir_perms;
 allow linuxcontainer tmpfs:{ file lnk_file sock_file fifo_file } { create_file_perms link };
 allow linuxcontainer tmpfs:file map;
 allow linuxcontainer tmpfs:filesystem getattr;
+# Its /dev/shm
+allow linuxcontainer linuxcontainer_shm:dir create_dir_perms;
+allow linuxcontainer linuxcontainer_shm:{ file lnk_file fifo_file } { create_file_perms link };
+allow linuxcontainer linuxcontainer_shm:file map;
+# The GPU as /sys describes it (the DRM devices of the render node): wlroots
+# and libdrm find its primary node there
+allow linuxcontainer sysfs_gpu:dir r_dir_perms;
+allow linuxcontainer sysfs_gpu:file r_file_perms;
+allow linuxcontainer linuxcontainer_shm:filesystem { getattr remount unmount };
 allow linuxcontainer { null_device zero_device random_device owntty_device }:chr_file rw_file_perms;
 allow linuxcontainer devpts:dir r_dir_perms;
 allow linuxcontainer devpts:chr_file { rw_file_perms ioctl setattr };

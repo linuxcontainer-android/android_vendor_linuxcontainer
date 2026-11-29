@@ -113,7 +113,8 @@ class ScopedFsId {
     uid_t old_uid_;
 };
 
-unique_fd CreateDisplaySocket(int init) {
+/* A listening socket at /run/lcf/NAME in the container whose root is INIT */
+unique_fd BindDisplaySocket(int init, const char* name) {
     unique_fd run = OpenInContainer(init, "/run", O_PATH | O_DIRECTORY);
     if (run < 0) {
         PLOG(WARNING) << "display: /run";
@@ -130,18 +131,24 @@ unique_fd CreateDisplaySocket(int init) {
     }
     /* For every user of the container, whatever the umask of the daemon */
     fchmodat(run.get(), "lcf", 0755, AT_SYMLINK_NOFOLLOW);
-    unlinkat(dir.get(), "wayland-0", 0);
+    unlinkat(dir.get(), name, 0);
     /* bind() takes a path: the directory, as it is open */
-    std::string path = "/proc/self/fd/" + std::to_string(dir.get()) + "/wayland-0";
+    std::string path = "/proc/self/fd/" + std::to_string(dir.get()) + "/" + name;
     struct sockaddr_un addr = {};
     addr.sun_family = AF_UNIX;
     strlcpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path));
     unique_fd fd(socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
     if (fd < 0 || bind(fd.get(), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0 ||
-        fchmodat(dir.get(), "wayland-0", 0666, 0) < 0 || listen(fd.get(), 16) < 0) {
-        PLOG(WARNING) << "display: socket";
+        fchmodat(dir.get(), name, 0666, 0) < 0 || listen(fd.get(), 16) < 0) {
+        PLOG(WARNING) << "display: socket " << name;
         return {};
     }
+    return fd;
+}
+
+unique_fd CreateDisplaySocket(int init) {
+    unique_fd fd = BindDisplaySocket(init, "wayland-0");
+    if (fd < 0) return {};
 
     unique_fd profile = OpenInContainer(init, "/etc/profile.d/lcf-display.sh",
                                         O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
@@ -514,6 +521,7 @@ Status LinuxContainerService::start(const std::string& name) {
     {
         ScopedFsId as_root(base, base);
         c.display = CreateDisplaySocket(c.root.get());
+        c.desktop_display = BindDisplaySocket(c.root.get(), "wayland-desktop");
     }
     /* Its forwarded ports, with a network of its own */
     std::vector<Forward> forwards;
@@ -524,6 +532,16 @@ Status LinuxContainerService::start(const std::string& name) {
 }
 
 Status LinuxContainerService::openDisplay(const std::string& name, ScopedFileDescriptor* fd) {
+    return OpenDisplaySocket(name, false, fd);
+}
+
+Status LinuxContainerService::openDesktopDisplay(const std::string& name,
+                                                 ScopedFileDescriptor* fd) {
+    return OpenDisplaySocket(name, true, fd);
+}
+
+Status LinuxContainerService::OpenDisplaySocket(const std::string& name, bool desktop,
+                                                ScopedFileDescriptor* fd) {
     if (Status s = CheckOn(); !s.isOk()) return s;
     if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
@@ -531,9 +549,10 @@ Status LinuxContainerService::openDisplay(const std::string& name, ScopedFileDes
     Container& c = containers_[name];
     if (c.state != ContainerState::RUNNING)
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
-    if (c.display < 0)
+    const unique_fd& socket = desktop ? c.desktop_display : c.display;
+    if (socket < 0)
         return Error(ILinuxContainerService::ERROR_START_FAILED, name + ": no display socket");
-    unique_fd dup(fcntl(c.display.get(), F_DUPFD_CLOEXEC, 0));
+    unique_fd dup(fcntl(socket.get(), F_DUPFD_CLOEXEC, 0));
     if (dup < 0) return Error(ILinuxContainerService::ERROR_START_FAILED, "dup failed");
     *fd = ScopedFileDescriptor(dup.release());
     return Status::ok();
@@ -1041,6 +1060,7 @@ void LinuxContainerService::Reaper() {
                 c.ns.clear();
                 c.root.reset();
                 c.display.reset();
+                c.desktop_display.reset();
                 LOG(INFO) << name << ": init exited, status " << status;
                 RemoveCgroup(name);
                 if (c.state != ContainerState::STARTING)

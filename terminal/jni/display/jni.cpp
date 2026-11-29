@@ -4,6 +4,9 @@
 // running container, the toplevels by their ids.
 
 #include <android/native_window_jni.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/system_properties.h>
 #include <jni.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -41,12 +44,13 @@ jstring Str(JNIEnv* env, const std::string& s) {
 }
 
 struct JavaCallbacks : Callbacks {
-    void ToplevelMapped(const std::string& container, int64_t id, int width,
-                        int height) override {
+    void ToplevelMapped(const std::string& container, int64_t id, int width, int height,
+                        bool desktop) override {
         JNIEnv* env = Env();
         if (!env) return;
         jstring c = Str(env, container);
-        env->CallStaticVoidMethod(g_class, g_mapped, c, static_cast<jlong>(id), width, height);
+        env->CallStaticVoidMethod(g_class, g_mapped, c, static_cast<jlong>(id), width, height,
+                                  static_cast<jboolean>(desktop));
         env->DeleteLocalRef(c);
         env->ExceptionClear();
     }
@@ -89,9 +93,14 @@ std::string Utf(JNIEnv* env, jstring s) {
     return out;
 }
 
+/* The displays of a container: its own, and the one for desktops */
+std::string DisplayKey(const std::string& container, bool desktop) {
+    return desktop ? container + "\n" + "desktop" : container;
+}
+
 jboolean AddDisplay(JNIEnv* env, jclass, jstring jcontainer, jint fd, jbyteArray jkeymap,
                     jfloat density, jint width, jint height, jint mm_width, jint mm_height,
-                    jint refresh_mhz, jstring make, jstring model) {
+                    jint refresh_mhz, jstring make, jstring model, jboolean desktop) {
     OutputInfo output;
     output.width = width;
     output.height = height;
@@ -100,9 +109,8 @@ jboolean AddDisplay(JNIEnv* env, jclass, jstring jcontainer, jint fd, jbyteArray
     output.refresh_mhz = refresh_mhz;
     output.make = Utf(env, make);
     output.model = Utf(env, model);
-    const char* c = env->GetStringUTFChars(jcontainer, nullptr);
-    std::string container(c);
-    env->ReleaseStringUTFChars(jcontainer, c);
+    std::string container = Utf(env, jcontainer);
+    std::string key = DisplayKey(container, desktop);
     auto keymap = std::make_shared<std::string>();
     jsize n = env->GetArrayLength(jkeymap);
     keymap->resize(n);
@@ -110,25 +118,24 @@ jboolean AddDisplay(JNIEnv* env, jclass, jstring jcontainer, jint fd, jbyteArray
 
     std::unique_ptr<Display> old;
     std::lock_guard<std::mutex> l(g_mu);
-    if (auto it = g_displays.find(container); it != g_displays.end()) {
+    if (auto it = g_displays.find(key); it != g_displays.end()) {
         old = std::move(it->second);
         g_displays.erase(it);
     }
     old.reset();
-    auto d = std::make_unique<Display>(container, fd, &g_callbacks, keymap, density, output);
+    auto d = std::make_unique<Display>(container, fd, &g_callbacks, keymap, density, output,
+                                       desktop);
     if (!d->ok()) return JNI_FALSE;
-    g_displays[container] = std::move(d);
+    g_displays[key] = std::move(d);
     return JNI_TRUE;
 }
 
-void RemoveDisplay(JNIEnv* env, jclass, jstring jcontainer) {
-    const char* c = env->GetStringUTFChars(jcontainer, nullptr);
-    std::string container(c);
-    env->ReleaseStringUTFChars(jcontainer, c);
+void RemoveDisplay(JNIEnv* env, jclass, jstring jcontainer, jboolean desktop) {
+    std::string key = DisplayKey(Utf(env, jcontainer), desktop);
     std::unique_ptr<Display> d;
     {
         std::lock_guard<std::mutex> l(g_mu);
-        auto it = g_displays.find(container);
+        auto it = g_displays.find(key);
         if (it == g_displays.end()) return;
         d = std::move(it->second);
         g_displays.erase(it);
@@ -182,9 +189,9 @@ void Key(JNIEnv*, jclass, jlong id, jint code, jboolean down, jlong time) {
 }
 
 const JNINativeMethod kMethods[] = {
-    {"nativeAddDisplay", "(Ljava/lang/String;I[BFIIIIILjava/lang/String;Ljava/lang/String;)Z",
+    {"nativeAddDisplay", "(Ljava/lang/String;I[BFIIIIILjava/lang/String;Ljava/lang/String;Z)Z",
      reinterpret_cast<void*>(AddDisplay)},
-    {"nativeRemoveDisplay", "(Ljava/lang/String;)V", reinterpret_cast<void*>(RemoveDisplay)},
+    {"nativeRemoveDisplay", "(Ljava/lang/String;Z)V", reinterpret_cast<void*>(RemoveDisplay)},
     {"nativeSetWindow", "(JLandroid/view/Surface;IIF)V", reinterpret_cast<void*>(SetWindow)},
     {"nativeFocus", "(JZ)V", reinterpret_cast<void*>(Focus)},
     {"nativeSetBackground", "(JI)V", reinterpret_cast<void*>(Background)},
@@ -203,13 +210,27 @@ using namespace lcfdisplay;
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     g_vm = vm;
+    /*
+     * For debugging: debug.linuxcontainer.wayland=1 has libwayland trace the
+     * protocol of the displays opened from then on, into the cache of the app
+     */
+    char debug[PROP_VALUE_MAX] = {};
+    if (__system_property_get("debug.linuxcontainer.wayland", debug) > 0 && debug[0] == '1') {
+        int fd = open("/data/user/0/linuxcontainer.terminal/cache/wayland.log",
+                      O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            dup2(fd, STDERR_FILENO);
+            close(fd);
+            setenv("WAYLAND_DEBUG", "server", 1);
+        }
+    }
     JNIEnv* env;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     pthread_key_create(&g_detach_key, [](void*) { g_vm->DetachCurrentThread(); });
     jclass c = env->FindClass("linuxcontainer/terminal/display/WaylandCompositor");
     if (!c) return JNI_ERR;
     g_class = static_cast<jclass>(env->NewGlobalRef(c));
-    g_mapped = env->GetStaticMethodID(c, "onToplevelMapped", "(Ljava/lang/String;JII)V");
+    g_mapped = env->GetStaticMethodID(c, "onToplevelMapped", "(Ljava/lang/String;JIIZ)V");
     g_title = env->GetStaticMethodID(c, "onToplevelTitle",
                                      "(JLjava/lang/String;Ljava/lang/String;)V");
     g_unmapped = env->GetStaticMethodID(c, "onToplevelUnmapped", "(J)V");

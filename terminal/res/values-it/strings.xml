@@ -111,4 +111,9 @@
     <string name="network_shared_ports">Le porte sotto la 1024 richiedono una rete privata</string>
     <string name="ports">Porte inoltrate</string>
     <string name="ports_help">Porta di Android:porta del container, con una rete isolata o privata</string>
+    <string name="desktop">Desktop</string>
+    <string name="desktop_title">%1$s — desktop</string>
+    <string name="desktop_command">Desktop</string>
+    <string name="desktop_command_help">Il comando di un desktop da avviare in una finestra (KDE Plasma: startplasma-wayland, labwc, sway…). Vuoto: quello installato.</string>
+    <string name="desktop_none">Nessun desktop in %1$s: installane uno (KDE Plasma, labwc…) o impostane il comando nelle impostazioni</string>
 </resources>

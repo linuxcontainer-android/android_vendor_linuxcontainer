@@ -48,6 +48,9 @@ object WaylandCompositor {
         var icon: Bitmap? = null
         var activity: WaylandWindowActivity? = null
         var closing = false  // the user closed its window: the program may stay
+        /* Of the display for desktops: a nested compositor, its whole desktop
+         * (sizes in pixels, 1:1 with the screen) */
+        var desktop = false
     }
 
     /** The screen of the device, for the programs (wl_output). */
@@ -77,11 +80,12 @@ object WaylandCompositor {
         this.context = context.applicationContext
     }
 
-    fun addDisplay(container: String, fd: Int, keymap: ByteArray, s: Screen): Boolean =
-        nativeAddDisplay(container, fd, keymap, s.density, s.width, s.height, s.mmWidth,
-                s.mmHeight, s.refreshMilliHz, s.make, s.model)
+    /* DESKTOP: the display for desktops of the container, in pixels (density 1) */
+    fun addDisplay(container: String, fd: Int, keymap: ByteArray, s: Screen, desktop: Boolean): Boolean =
+        nativeAddDisplay(container, fd, keymap, if (desktop) 1f else s.density, s.width, s.height,
+                s.mmWidth, s.mmHeight, s.refreshMilliHz, s.make, s.model, desktop)
 
-    fun removeDisplay(container: String) = nativeRemoveDisplay(container)
+    fun removeDisplay(container: String, desktop: Boolean) = nativeRemoveDisplay(container, desktop)
 
     fun toplevel(id: Long): Toplevel? = toplevels[id]
 
@@ -101,11 +105,15 @@ object WaylandCompositor {
         }
     }
 
-    /* The window of a toplevel: the size of its first buffer, centered */
+    /* The window of a toplevel: the size of its first buffer, centered; a desktop takes the screen */
     fun openWindow(t: Toplevel) {
         val ctx = context ?: return
         val m = ctx.resources.displayMetrics
         val screen = ctx.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        if (t.desktop) {
+            startWindow(ctx, t, Rect(screen))
+            return
+        }
         /* The program's size, with the margins and the caption of the window */
         val frame = 2 * (WaylandWindowActivity.MARGIN_DP * m.density).roundToInt()
         val caption = (CAPTION_DP * m.density).roundToInt()
@@ -113,10 +121,14 @@ object WaylandCompositor {
         val h = min((t.height * m.density).roundToInt() + frame + caption, screen.height())
         val left = screen.left + (screen.width() - w) / 2
         val top = screen.top + max(0, (screen.height() - h) / 2)
+        startWindow(ctx, t, Rect(left, top, left + w, top + h))
+    }
+
+    private fun startWindow(ctx: Context, t: Toplevel, bounds: Rect) {
         val options = ActivityOptions.makeBasic().apply {
             /* A desktop window (freeform), even when the desk is not open yet */
             launchWindowingMode = WindowConfiguration.WINDOWING_MODE_FREEFORM
-            setLaunchBounds(Rect(left, top, left + w, top + h))
+            setLaunchBounds(bounds)
         }
         val intent = Intent(ctx, WaylandWindowActivity::class.java)
             .putExtra(WaylandWindowActivity.EXTRA_ID, t.id)
@@ -145,11 +157,12 @@ object WaylandCompositor {
     /* From the display threads */
 
     @JvmStatic
-    fun onToplevelMapped(container: String, id: Long, width: Int, height: Int) {
+    fun onToplevelMapped(container: String, id: Long, width: Int, height: Int, desktop: Boolean) {
         main.post {
             val t = Toplevel(id, container).apply {
                 this.width = max(width, 64)
                 this.height = max(height, 64)
+                this.desktop = desktop
             }
             toplevels.put(id, t)?.let { old ->
                 t.title = old.title
@@ -188,9 +201,9 @@ object WaylandCompositor {
 
     @JvmStatic external fun nativeAddDisplay(container: String, fd: Int, keymap: ByteArray,
             density: Float, width: Int, height: Int, mmWidth: Int, mmHeight: Int,
-            refreshMilliHz: Int, make: String, model: String): Boolean
+            refreshMilliHz: Int, make: String, model: String, desktop: Boolean): Boolean
 
-    @JvmStatic external fun nativeRemoveDisplay(container: String)
+    @JvmStatic external fun nativeRemoveDisplay(container: String, desktop: Boolean)
 
     @JvmStatic external fun nativeSetWindow(id: Long, surface: Surface?, width: Int, height: Int,
             density: Float)

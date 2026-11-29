@@ -61,6 +61,7 @@ class LinuxContainerService : public BnLinuxContainerService {
                         const std::optional<std::string>& command, int32_t cols,
                         int32_t rows, TerminalSession* session) override;
     Status openDisplay(const std::string& name, ::ndk::ScopedFileDescriptor* fd) override;
+    Status openDesktopDisplay(const std::string& name, ::ndk::ScopedFileDescriptor* fd) override;
     Status listUsers(const std::string& name, std::vector<std::string>* users) override;
     Status registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
     Status unregisterCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
@@ -68,6 +69,8 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status setEnabled(bool enabled) override;
 
   private:
+    Status OpenDisplaySocket(const std::string& name, bool desktop,
+                             ::ndk::ScopedFileDescriptor* fd);
     struct Container {
         ContainerState state = ContainerState::STOPPED;
         pid_t init_pid = -1;        // its PID 1 (as Android sees it)
@@ -78,6 +81,7 @@ class LinuxContainerService : public BnLinuxContainerService {
         ::android::base::unique_fd root;
         char init_kind = 1;  // what its init is (InitKind): how it is stopped
         ::android::base::unique_fd display;  // listening socket of its Wayland display
+        ::android::base::unique_fd desktop_display;  // and of the one for desktops
     };
 
     Status CheckCaller();

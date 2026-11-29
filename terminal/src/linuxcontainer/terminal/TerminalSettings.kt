@@ -61,6 +61,14 @@ class TerminalSettings(context: Context) {
 
     fun backIsEscape(): Boolean = prefs.getString(BACK_KEY, "escape") == "escape"
 
+    /** The command of the desktop of a container (empty: the one found in it). */
+    fun desktopCommand(container: String): String =
+        prefs.getString(DESKTOP_PREFIX + container, "").orEmpty().trim()
+
+    fun setDesktopCommand(container: String, command: String) {
+        prefs.edit().putString(DESKTOP_PREFIX + container, command.trim()).apply()
+    }
+
     fun user(): String {
         val u = prefs.getString(USER, "user").orEmpty().trim()
         return if (u.matches(Regex("[a-z_][a-z0-9_.-]{0,31}"))) u else "user"
@@ -76,6 +84,7 @@ class TerminalSettings(context: Context) {
     fun keepScreenOn(): Boolean = prefs.getBoolean(KEEP_SCREEN_ON, false)
 
     companion object {
+        const val DESKTOP_PREFIX = "desktop_command."
         const val FONT_SIZE = "font_size"
         const val FONT = "font"
         const val THEME = "theme"

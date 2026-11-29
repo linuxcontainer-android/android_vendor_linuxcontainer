@@ -26,3 +26,10 @@ typeattribute linuxcontainer_file mlstrustedobject;
 # Whether AppArmor is on (/sys/module/apparmor): dbus-broker reads it, and
 # stops when it cannot
 type sysfs_apparmor, fs_type, sysfs_type;
+
+# The /dev/shm of a container (POSIX shared memory), a tmpfs mounted with this
+# context: its programs share buffers with the compositor of the Terminal as
+# files there (wlroots does), which the app may then read, as it reads memfds
+type linuxcontainer_shm, file_type;
+allow linuxcontainer_shm self:filesystem associate;
+typeattribute linuxcontainer_shm mlstrustedobject;

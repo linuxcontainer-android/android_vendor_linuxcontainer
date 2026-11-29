@@ -35,6 +35,7 @@ class DisplayService : Service() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val displays = mutableSetOf<String>()
+    private val desktops = mutableSetOf<String>()  // their displays for desktops
     private var service: ILinuxContainerService? = null
     private var keymap = ByteArray(0)
     private val screen = WaylandCompositor.Screen()
@@ -105,30 +106,41 @@ class DisplayService : Service() {
 
     private fun dropDisplays() {
         service = null
-        displays.forEach { WaylandCompositor.removeDisplay(it) }
+        displays.forEach { WaylandCompositor.removeDisplay(it, false) }
+        desktops.forEach { WaylandCompositor.removeDisplay(it, true) }
         displays.clear()
+        desktops.clear()
     }
 
     private fun update(name: String, state: Int) {
         when (state) {
             ContainerState.RUNNING -> {
                 val s = service ?: return
-                if (name in displays) return
+                if (name in displays || name in desktops) return
                 try {
                     val fd = s.openDisplay(name)
-                    if (WaylandCompositor.addDisplay(name, fd.detachFd(), keymap, screen)) {
+                    if (WaylandCompositor.addDisplay(name, fd.detachFd(), keymap, screen, false)) {
                         displays.add(name)
                         Log.i(TAG, "$name: display on")
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "$name: no display", e)
                 }
+                try {
+                    val fd = s.openDesktopDisplay(name)
+                    if (WaylandCompositor.addDisplay(name, fd.detachFd(), keymap, screen, true)) {
+                        desktops.add(name)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "$name: no display for desktops", e)
+                }
             }
             ContainerState.STOPPED, ContainerState.ERROR, ContainerState.STOPPING -> {
                 if (displays.remove(name)) {
-                    WaylandCompositor.removeDisplay(name)
+                    WaylandCompositor.removeDisplay(name, false)
                     Log.i(TAG, "$name: display off")
                 }
+                if (desktops.remove(name)) WaylandCompositor.removeDisplay(name, true)
             }
         }
     }
