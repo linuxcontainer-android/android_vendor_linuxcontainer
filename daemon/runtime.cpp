@@ -897,10 +897,19 @@ int RunAttach(int argc, char** argv) {
     }
     close(root);
 
+    /*
+     * The terminal held open here too while the session runs: a program
+     * that closes all of it for a moment (the login of util-linux does,
+     * before vhangup) would otherwise leave the master reading EIO, as if
+     * the session had ended, and its closing would hang the program up
+     */
+    int hold = open(pts.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+
     /* The new PID namespace applies to the children */
     pid_t child = fork();
     if (child < 0) return 1;
     if (child == 0) {
+        if (hold >= 0) close(hold);
         setsid();
         int tty = open(pts.c_str(), O_RDWR);
         if (tty < 0) {
@@ -954,6 +963,7 @@ int RunAttach(int argc, char** argv) {
     int status;
     while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
     }
+    if (hold >= 0) close(hold);
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 128 + WTERMSIG(status);
 }
