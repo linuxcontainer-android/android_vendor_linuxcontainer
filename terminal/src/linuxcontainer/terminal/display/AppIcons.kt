@@ -34,6 +34,23 @@ class AppIcons {
         return icon
     }
 
+    /** The icon of the theme named NAME (as a program names it), or null. Blocking. */
+    @Synchronized
+    fun named(service: ILinuxContainerService, container: String, user: String,
+              name: String): Bitmap? {
+        if (name.isEmpty() || '/' in name) return null
+        val key = "$container/icon:$name"
+        if (key in cache) return cache[key]
+        val icon = try {
+            find(service, container, user, name)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "icon $name", e)
+            null
+        }
+        cache[key] = icon
+        return icon
+    }
+
     /* Icon= and StartupWMClass= of a desktop entry */
     private class Entry(val icon: String?, val wmClass: String?)
 

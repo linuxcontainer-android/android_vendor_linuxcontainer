@@ -46,6 +46,11 @@ object WaylandCompositor {
         var title = ""
         var appId = ""
         var icon: Bitmap? = null
+        /* The program gave its icon (xdg-toplevel-icon): its desktop entry is not looked at */
+        var iconFromProgram = false
+        /* The name of that icon, when it gave a name: looked for once the container is known */
+        var iconName = ""
+
         var activity: WaylandWindowActivity? = null
         var closing = false  // the user closed its window: the program may stay
         /* Of the display for desktops: a nested compositor, its whole desktop
@@ -92,14 +97,14 @@ object WaylandCompositor {
     /* The icon of the program (its desktop entry in the container), for its window */
     private fun loadIcon(t: Toplevel) {
         val ctx = context ?: return
-        if (t.container.isEmpty() || t.appId.isEmpty()) return
+        if (t.iconFromProgram || t.container.isEmpty() || t.appId.isEmpty()) return
         val appId = t.appId
-        val user = TerminalSettings(ctx).user()
+        val user = TerminalSettings(ctx).user(t.container)
         iconScope.launch {
             val icon = withContext(iconLoader) {
                 ContainerService.get()?.let { icons.icon(it, t.container, user, appId) }
             } ?: return@launch
-            if (appId != t.appId) return@launch
+            if (appId != t.appId || t.iconFromProgram) return@launch
             t.icon = icon
             t.activity?.updateTitle()
         }
@@ -168,10 +173,14 @@ object WaylandCompositor {
                 t.title = old.title
                 t.appId = old.appId
                 t.icon = old.icon
+                t.iconFromProgram = old.iconFromProgram
+                t.iconName = old.iconName
             }
             Log.i(TAG, "$container: window $id ${width}x$height")
-            /* The title may come before: the container is known only now */
-            if (t.icon == null) loadIcon(t)
+            /* The title and the icon may come before: the container is known only now */
+            if (t.icon == null) {
+                if (t.iconName.isNotEmpty()) loadNamedIcon(t, t.iconName) else loadIcon(t)
+            }
             openWindow(t)
         }
     }
@@ -185,6 +194,52 @@ object WaylandCompositor {
             t.appId = appId
             t.activity?.updateTitle()
             if (newApp) loadIcon(t)
+        }
+    }
+
+    /*
+     * The icon a program gives its window: pixels (SIZE x SIZE, ARGB), the
+     * name of an icon of its theme, or none (its desktop entry again)
+     */
+    @JvmStatic
+    fun onToplevelIcon(id: Long, name: String, size: Int, argb: IntArray) {
+        val bitmap = if (size > 0 && argb.size == size * size)
+            Bitmap.createBitmap(argb, size, size, Bitmap.Config.ARGB_8888) else null
+        main.post {
+            val t = toplevels.getOrPut(id) { Toplevel(id, "") }
+            when {
+                bitmap != null -> {
+                    t.iconFromProgram = true
+                    t.iconName = ""
+                    t.icon = bitmap
+                    t.activity?.updateTitle()
+                }
+                name.isNotEmpty() -> {
+                    t.iconFromProgram = true
+                    t.iconName = name
+                    loadNamedIcon(t, name)
+                }
+                else -> {
+                    t.iconFromProgram = false
+                    t.iconName = ""
+                    loadIcon(t)
+                }
+            }
+        }
+    }
+
+    /* An icon of the theme of the container, by the name the program gives */
+    private fun loadNamedIcon(t: Toplevel, name: String) {
+        val ctx = context ?: return
+        if (t.container.isEmpty()) return
+        val user = TerminalSettings(ctx).user(t.container)
+        iconScope.launch {
+            val icon = withContext(iconLoader) {
+                ContainerService.get()?.let { icons.named(it, t.container, user, name) }
+            } ?: return@launch
+            if (t.iconName != name) return@launch
+            t.icon = icon
+            t.activity?.updateTitle()
         }
     }
 

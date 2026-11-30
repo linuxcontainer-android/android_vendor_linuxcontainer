@@ -23,7 +23,7 @@ namespace {
 
 JavaVM* g_vm;
 jclass g_class;
-jmethodID g_mapped, g_title, g_unmapped, g_capture;
+jmethodID g_mapped, g_title, g_unmapped, g_capture, g_icon;
 pthread_key_t g_detach_key;
 
 std::mutex g_mu;
@@ -61,6 +61,21 @@ struct JavaCallbacks : Callbacks {
         env->CallStaticVoidMethod(g_class, g_title, static_cast<jlong>(id), t, a);
         env->DeleteLocalRef(t);
         env->DeleteLocalRef(a);
+        env->ExceptionClear();
+    }
+    void ToplevelIcon(int64_t id, const std::string& name, int size,
+                      const std::vector<uint32_t>& argb) override {
+        JNIEnv* env = Env();
+        if (!env) return;
+        jstring n = Str(env, name);
+        jintArray pixels = env->NewIntArray(static_cast<jsize>(argb.size()));
+        if (pixels && !argb.empty()) {
+            env->SetIntArrayRegion(pixels, 0, static_cast<jsize>(argb.size()),
+                                   reinterpret_cast<const jint*>(argb.data()));
+        }
+        env->CallStaticVoidMethod(g_class, g_icon, static_cast<jlong>(id), n, size, pixels);
+        env->DeleteLocalRef(n);
+        if (pixels) env->DeleteLocalRef(pixels);
         env->ExceptionClear();
     }
     void PointerCapture(int64_t id, bool capture) override {
@@ -233,6 +248,7 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     g_mapped = env->GetStaticMethodID(c, "onToplevelMapped", "(Ljava/lang/String;JIIZ)V");
     g_title = env->GetStaticMethodID(c, "onToplevelTitle",
                                      "(JLjava/lang/String;Ljava/lang/String;)V");
+    g_icon = env->GetStaticMethodID(c, "onToplevelIcon", "(JLjava/lang/String;I[I)V");
     g_unmapped = env->GetStaticMethodID(c, "onToplevelUnmapped", "(J)V");
     g_capture = env->GetStaticMethodID(c, "onPointerCapture", "(JZ)V");
     if (!g_mapped || !g_title || !g_unmapped || !g_capture) return JNI_ERR;

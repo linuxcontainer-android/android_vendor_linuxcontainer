@@ -928,11 +928,13 @@ bool IsLiveFrame(wl_resource* r) {
 
 void InitDmabuf(Display* d);  // dmabuf.cpp
 void InitConstraints(Display* d);  // constraints.cpp
+void InitToplevelIcons(Display* d);  // icon.cpp
 
 void InitGlobals(Display* d) {
     wl_display* w = d->display();
     InitDmabuf(d);
     InitConstraints(d);
+    InitToplevelIcons(d);
     wl_global_create(w, &wl_compositor_interface, 6, d, BindCompositor);
     wl_global_create(w, &wl_subcompositor_interface, 1, d, BindSubcompositor);
     wl_global_create(w, &xdg_wm_base_interface, xdg_wm_base_interface.version, d, BindWmBase);

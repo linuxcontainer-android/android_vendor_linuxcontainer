@@ -59,6 +59,7 @@ cc_library_shared {
         "jni/display/compositor.cpp",
         "jni/display/constraints.cpp",
         "jni/display/dmabuf.cpp",
+        "jni/display/icon.cpp",
         "jni/display/jni.cpp",
         "jni/display/protocol.cpp",
     ],

@@ -57,6 +57,10 @@ struct Callbacks {
                                const std::string& app_id) = 0;
     /* The toplevel is gone (or unmapped): close its window */
     virtual void ToplevelUnmapped(int64_t id) = 0;
+    /* The icon a program gives its toplevel: a name of its theme, pixels
+     * (SIZE x SIZE, ARGB), either, or neither (none: back to the desktop entry) */
+    virtual void ToplevelIcon(int64_t id, const std::string& name, int size,
+                              const std::vector<uint32_t>& argb) = 0;
     /* A program locks the pointer in the window (or lets it go) */
     virtual void PointerCapture(int64_t id, bool capture) = 0;
 };
