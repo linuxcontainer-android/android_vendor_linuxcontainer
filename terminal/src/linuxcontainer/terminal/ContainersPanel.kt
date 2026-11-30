@@ -181,11 +181,16 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
         }
     }
 
-    /* The containers and their states (off the main thread), with the creations */
+    /*
+     * The containers and their states (off the main thread), with the
+     * creations; or that they are off (turned off, or on, from the settings
+     * meanwhile)
+     */
     fun refresh() {
         val service = containers ?: return
         background {
             val listed = withContext(Dispatchers.IO) {
+                if (!service.isEnabled) return@withContext null
                 val names = service.listContainers().sorted()
                 LauncherShortcuts.containersChanged(activity, names)
                 names.map { name ->
@@ -201,6 +206,14 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                     }
                 }.toMutableList()
             }
+            if (listed == null) {
+                items = emptyList()
+                adapter.notifyDataSetChanged()
+                showOff()
+                return@background
+            }
+            turnOn.visibility = View.GONE
+            create.visibility = View.VISIBLE
             host.sessions()?.creations()?.forEach { c ->
                 val item = listed.find { it.name == c.name }
                     ?: Item(c.name, Distributions.of(activity, c.name)).also { listed.add(it) }
