@@ -58,7 +58,11 @@ allow linuxcontainer self:cap_userns {
     chown dac_override dac_read_search fowner fsetid kill setgid setuid
     setpcap net_bind_service net_raw sys_chroot audit_write sys_resource sys_admin
 };
-dontaudit linuxcontainer self:cap_userns { mknod setfcap sys_ptrace };
+dontaudit linuxcontainer self:cap_userns { mknod sys_ptrace };
+# File capabilities, as package managers set them (ping, gst-ptp-helper...):
+# within the container's own user namespace, where the kernel ties them to it
+# (system/sepolicy exempts linux_container_domain there only)
+allow linuxcontainer self:cap_userns setfcap;
 # The administrator of its own network (isolated, private): its loopback,
 # eth0 (systemd-networkd), its routes. Over a network namespace it does not
 # own (Android's, when shared) the kernel grants it nothing.
