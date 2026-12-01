@@ -31,9 +31,10 @@ PRODUCT_SYSTEM_EXT_PROPERTIES += \
 
 # The version of the SELinux policy (sepolicy/) the device has: an update of
 # the APEX can need rules the device does not have, and then says so. Raise
-# it with every change of the policy an update of the APEX relies on.
+# it, with kPolicyVersion of the service, whenever the framework needs new
+# rules (README.md, Versions).
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
-    ro.linuxcontainer.policy_version=2
+    ro.linuxcontainer.policy_version=1
 
 # Of the device, set by its makefiles (optional): the key of its keyboard the
 # Linux programs get as Meta (Super), when it has none, as the name of an

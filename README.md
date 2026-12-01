@@ -29,7 +29,8 @@ Wayland compositor for their graphical programs and desktops.
       runs no container and says so);
     - the default permissions of the app;
     - in debug builds, `lcctl` in the PATH of the shell: only a link to the one
-      of the APEX, `/apex/linuxcontainer.framework/bin/lcctl`.
+      of the APEX, `/apex/linuxcontainer.framework/bin/lcctl`, installed by the
+      build, not by the APEX.
  - The data: `/data/misc/apexdata/linuxcontainer.framework`, the data
    directory apexd creates for the APEX (the images of the containers, ext4,
    and their settings).
@@ -73,6 +74,14 @@ It also needs, in the manifest:
  - optionally `frameworks/base` with the captions from the task description
    in WM Shell (`linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION`), for
    the titles and icons of the Wayland windows.
+
+## Versions
+
+ - Of the APEX (`apex/manifest.json`): raised with every release. apexd
+   prefers the highest one, of the APEX of the system image and of the update.
+ - Of the policy (`ro.linuxcontainer.policy_version` in `linuxcontainer.mk`,
+   `kPolicyVersion` in the service): raised, in both, whenever the framework
+   needs new rules, even if it works without them in part.
 
 ## Signing
 

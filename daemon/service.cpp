@@ -56,7 +56,7 @@ constexpr char kEnabledProperty[] = "persist.linuxcontainer.enabled";
  * (linuxcontainer.mk, with the policy): an update of the APEX newer than the
  * policy of the firmware runs no container, rather than failing on denials
  */
-constexpr int kPolicyVersion = 2;
+constexpr int kPolicyVersion = 1;
 constexpr char kPolicyVersionProperty[] = "ro.linuxcontainer.policy_version";
 /* Kills every container (the cgroups of all of them) */
 constexpr char kCgroupKill[] = "/sys/fs/cgroup/linuxcontainer/cgroup.kill";
