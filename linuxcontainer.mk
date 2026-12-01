@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Linux Container Framework: Linux environments in containers for the apps.
 # A product inherits this, and includes BoardConfigLinuxContainer.mk from its
 # BoardConfig.mk:

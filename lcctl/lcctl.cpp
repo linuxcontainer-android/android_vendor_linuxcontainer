@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * lcctl: command line client of linuxcontainerd, for tests from the adb shell.
  *   lcctl list

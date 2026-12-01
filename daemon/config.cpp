@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * The settings of a container: a few "key=value" lines next to its image.
  *   init=minimal|image ("systemd" is read as image)

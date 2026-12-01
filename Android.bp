@@ -1,5 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
 // Linux Container Framework: Linux environments in containers for the apps,
 // in the spirit of AVF (README.md).
+
+package {
+    default_applicable_licenses: ["vendor_linuxcontainer_license"],
+}
+
+license {
+    name: "vendor_linuxcontainer_license",
+    package_name: "Linux Container Framework",
+    visibility: [":__subpackages__"],
+    license_kinds: ["SPDX-license-identifier-Apache-2.0"],
+    license_text: ["LICENSE"],
+}
 
 aidl_interface {
     name: "linuxcontainer",

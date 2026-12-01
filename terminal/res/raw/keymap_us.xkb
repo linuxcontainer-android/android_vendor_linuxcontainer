@@ -1,3 +1,4 @@
+// The us layout of xkeyboard-config, compiled (terminal/LICENSE.xkeyboard-config)
 xkb_keymap {
 xkb_keycodes "evdev+aliases(qwerty)" {
     minimum = 8;

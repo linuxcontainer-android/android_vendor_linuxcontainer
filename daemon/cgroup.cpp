@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * Resource limits of the containers. Each container lives in a cgroup of its
  * own under /sys/fs/cgroup/linuxcontainer (the cgroup v2 tree of Android,

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Linux Container Framework: the container service, a lazy service.
 # servicemanager has init start it when someone looks for "linuxcontainer";
 # it ends when no one uses it and no container runs. Whether the containers

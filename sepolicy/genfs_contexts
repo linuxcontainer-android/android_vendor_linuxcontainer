@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # POSIX message queues, which the Linux containers mount (systemd): Android
 # has the type, not the label of the filesystem
 genfscon mqueue / u:object_r:mqueue:s0

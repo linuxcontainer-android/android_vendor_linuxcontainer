@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # The framework from a release instead of the sources: the APEX of a
 # release, put here as linuxcontainer.framework.apex (not in the
 # repository), installed with LINUXCONTAINER_PREBUILT := true (see

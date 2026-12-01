@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * Processes of linuxcontainerd that run in the namespaces of a container. The
  * daemon (multithreaded, Binder) only clones and executes itself again: these

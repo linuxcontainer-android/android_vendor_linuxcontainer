@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package linuxcontainer;
 
 /** The settings of a container (getConfig gives them with the defaults in place). */

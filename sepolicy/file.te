@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Linux Container Framework (linuxcontainerd)
 # Images of the root filesystems of the containers, NAME.img in the data
 # directory of the APEX (/data/misc/apexdata/linuxcontainer.framework)

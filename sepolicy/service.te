@@ -1,2 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
 # ILinuxContainerService of linuxcontainerd
 type linuxcontainer_service, service_manager_type;

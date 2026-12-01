@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Linux Container Framework: the programs of a Linux container (a Debian
 # root filesystem on an ext4 image, see linuxcontainer_file), entered by
 # linuxcontainerd with a dyntransition. Inside the container they are a Linux

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package linuxcontainer;
 
 /** A login session on a pseudo-terminal of a container. */

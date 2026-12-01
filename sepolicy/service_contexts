@@ -1,1 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
 linuxcontainer                          u:object_r:linuxcontainer_service:s0

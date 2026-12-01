@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * File access to the containers for the apps (the Files app, through the
  * Terminal's documents provider). The service reaches a container's files

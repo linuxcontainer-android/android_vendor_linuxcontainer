@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * DNS of the containers: they share the network of Android, which has no
  * resolv.conf, and the servers of the network may be the only reachable ones

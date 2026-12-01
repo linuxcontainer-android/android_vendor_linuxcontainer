@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Linux Container Framework: linuxcontainerd, the container service
 # (container/ in the device tree). It runs as root: namespaces, mounts,
 # pivot_root and pseudo-terminals of the containers. Its re-executions as the

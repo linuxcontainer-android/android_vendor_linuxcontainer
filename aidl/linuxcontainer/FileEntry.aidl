@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package linuxcontainer;
 
 /** A file of a container, as listFiles and statFile give it. */

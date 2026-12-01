@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
 # build-debian.sh OUT.img [USER]: root filesystem of a Debian 13 (trixie) arm64 container for the
 # Linux Container Framework (linuxcontainerd), as the ext4 image the service mounts. Minimal system,
 # apt, sudo, and a user (default "user") in the group sudo, without password (the session is opened

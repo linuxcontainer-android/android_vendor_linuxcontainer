@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # The Linux Container Framework: ro.linuxcontainer.supported (the device has
 # it) and persist.linuxcontainer.enabled (the containers on), the setting of
 # the container service: set by it only (ILinuxContainerService.setEnabled)

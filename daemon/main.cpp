@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /*
  * linuxcontainerd: the Linux container service (ILinuxContainerService,
  * "linuxcontainer" in servicemanager), a lazy service: servicemanager has
