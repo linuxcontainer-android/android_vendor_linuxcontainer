@@ -3,11 +3,10 @@
 # BoardConfig.mk:
 #   $(call inherit-product-if-exists, vendor/linuxcontainer/linuxcontainer.mk)
 
-# The APEX (the container service, the Terminal app: terminal, Files,
-# Wayland compositor), the default permissions of the app (not read from an
-# APEX), and the command line client for tests from the adb shell
-# The APEX from the sources, or from a release (LINUXCONTAINER_PREBUILT :=
-# true: the APEX of the release in prebuilt/linuxcontainer.framework.apex)
+# The APEX: the container service, the Terminal app (terminal, Files, Wayland
+# compositor) and lcctl, the command line client for tests. From the sources,
+# or from a release (LINUXCONTAINER_PREBUILT := true: the APEX of the release
+# in prebuilt/linuxcontainer.framework.apex)
 ifeq ($(LINUXCONTAINER_PREBUILT),true)
 ifeq ($(wildcard vendor/linuxcontainer/prebuilt/linuxcontainer.framework.apex),)
 $(error LINUXCONTAINER_PREBUILT: put the APEX of a release in vendor/linuxcontainer/prebuilt/linuxcontainer.framework.apex)
@@ -18,8 +17,11 @@ else
 PRODUCT_PACKAGES += linuxcontainer.framework
 endif
 
+# The default permissions of the app, not read from an APEX
 PRODUCT_PACKAGES += \
     default-permissions-linuxterminal.xml
+
+# A link to the lcctl of the APEX, in the PATH of the shell
 PRODUCT_PACKAGES_DEBUG += \
     lcctl
 

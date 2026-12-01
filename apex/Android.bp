@@ -1,8 +1,8 @@
 // The Linux Container Framework as an APEX, updatable without a system
-// update: the container service with its init script, and the Terminal app
-// (built as an APK, imported). The device keeps what an APEX cannot carry:
-// the SELinux policy and the default permissions of the app
-// (linuxcontainer.mk).
+// update: the container service with its init script, its command line client
+// lcctl, and the Terminal app (built as an APK, imported). The device keeps
+// what an APEX cannot carry: the SELinux policy and the default permissions
+// of the app, and a link to lcctl (linuxcontainer.mk).
 
 apex {
     name: "linuxcontainer.framework",
@@ -30,7 +30,8 @@ apex {
     apps: ["LinuxTerminalApex"],
 }
 
-// Development keys, as AOSP has for its APEXes: a release re-signs with its own
+// Development keys, as AOSP has for its APEXes: their private part is public.
+// A build for real use replaces them with private ones (README.md, Signing)
 apex_key {
     name: "linuxcontainer.framework.key",
     public_key: "linuxcontainer.framework.avbpubkey",

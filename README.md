@@ -2,32 +2,42 @@
 
 Linux environments in containers for Android apps, in the spirit of AVF but
 with containers instead of virtual machines: a system service
-(`linuxcontainerd`, AIDL `linuxcontainer`), the Terminal app
-(terminal sessions, container management, the containers' files in Files, a
-Wayland compositor for their graphical programs), and `lcctl` for tests from
-the adb shell (debug builds).
+(`linuxcontainerd`, AIDL `linuxcontainer`) and the Terminal app: terminal
+sessions, the containers (created from the images of linuxcontainers.org,
+their settings, users, networks and disks), their files in Files, and a
+Wayland compositor for their graphical programs and desktops.
 
 ## What is where
 
- - `apex/`: the APEX `linuxcontainer.framework`, the whole framework in one
-   file: the service (`linuxcontainerd`, a lazy service: it runs while it is
-   used or a container runs) with its init script, and the Terminal app
-   (`terminal/`, built as an APK and imported, with its privapp
-   permissions). It updates without a system update:
-   `adb install linuxcontainer.framework.apex` and a reboot. The keys in
-   `apex/` are development keys: a release signs with its own, and the
-   updates of an APEX must be signed with the key of the one on the device.
- - its data: `/data/misc/apexdata/linuxcontainer.framework`, the data
-   directory apexd creates for the APEX (the images of the containers).
- - what stays on the device, because an APEX cannot carry it: the SELinux
-   policy (`sepolicy/`), with its version (`ro.linuxcontainer.policy_version`:
-   an update that needs a newer policy runs no container and says so), and
-   the default permissions of the app.
- - the containers on or off: a setting of the service, turned on in the
-   Terminal app (or `lcctl on`).
- - `lcctl`, for tests from the adb shell: in the APEX with the service (their
-   interface is not stable, they update together), in the PATH of the shell
-   through a link of system_ext (debug builds).
+ - In the APEX `linuxcontainer.framework` (`apex/`), which carries the whole
+   framework in one file:
+    - the service (`daemon/`), a lazy service: it runs while it is used or a
+      container runs; with its init script (`linuxcontainerd.rc`);
+    - the Terminal app (`terminal/`, built as an APK and imported), with its
+      privapp permissions;
+    - `lcctl`, a command line client for tests: the interface of the service
+      (`aidl/`) is not stable, they update together. It needs a root shell
+      (`adb root`).
+
+   It updates without a system update: `adb install
+   linuxcontainer.framework.apex` and a reboot. An update must be signed with
+   the key of the APEX on the device ([Signing](#signing)).
+ - On the device, because an APEX cannot carry it (`linuxcontainer.mk`,
+   `BoardConfigLinuxContainer.mk`):
+    - the SELinux policy (`sepolicy/`), with its version
+      (`ro.linuxcontainer.policy_version`: an update that needs a newer policy
+      runs no container and says so);
+    - the default permissions of the app;
+    - in debug builds, `lcctl` in the PATH of the shell: only a link to the one
+      of the APEX, `/apex/linuxcontainer.framework/bin/lcctl`.
+ - The data: `/data/misc/apexdata/linuxcontainer.framework`, the data
+   directory apexd creates for the APEX (the images of the containers, ext4,
+   and their settings).
+ - Not part of a build: `rootfs/`, a script that makes the image of a Debian
+   container on a PC.
+
+The containers are off until turned on in the Terminal app (or with
+`lcctl on`): a setting of the service, `persist.linuxcontainer.enabled`.
 
 ## In a product
 
@@ -49,17 +59,51 @@ the inherit-product,
     LINUXCONTAINER_PREBUILT := true
 
 The release keeps its signature, so its updates install on the device too.
-The policy (`sepolicy/`) always comes from the sources: use the tag of the
-release, whose policy version the APEX needs.
+The policy (`sepolicy/`) always comes from the sources: use those of the
+release, with the policy version the APEX needs.
 
 It also needs, in the manifest:
 
- - a `system/sepolicy` with the `linux_container_domain` attribute (the
-   exemptions of the container domains from the rules on mounting, executing
-   their own files and dac);
+ - a `system/sepolicy` with the `linux_container_domain` attribute: the
+   exemptions of the domains of the framework from the rules on mounting, on
+   executing their own files, on dac and, within the user namespaces of the
+   containers, on setting file capabilities (the branch
+   `lineage-24.0-linuxcontainer` of
+   <https://github.com/linuxcontainer-android/android_system_sepolicy>);
  - optionally `frameworks/base` with the captions from the task description
    in WM Shell (`linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION`), for
    the titles and icons of the Wayland windows.
+
+## Signing
+
+The keys in `apex/` are development keys, as AOSP has for its APEXes: their
+private part is public, so they protect nothing. Anyone can sign with them an
+update that a device built with them accepts, and that runs with the
+privileges of the framework. A build for real use replaces them, with keys
+kept out of any repository. Three signatures, each replaced on its own:
+
+ - the payload of the APEX (`apex_key`): Soong takes the files
+   `linuxcontainer.framework.pem` and `linuxcontainer.framework.avbpubkey`
+   from the directory of `PRODUCT_DEFAULT_DEV_CERTIFICATE` when they are
+   there, and from `apex/` otherwise;
+ - the container of the APEX and the Terminal app (certificates): overridden
+   by name, to `android_app_certificate` modules of that directory:
+
+       PRODUCT_CERTIFICATE_OVERRIDES += \
+           linuxcontainer.framework:linuxcontainer.framework.container.certificate \
+           LinuxTerminal:LinuxTerminal.app.certificate
+
+To make the payload key:
+
+    openssl genrsa -f4 4096 > linuxcontainer.framework.pem
+    avbtool extract_public_key --key linuxcontainer.framework.pem \
+        --output linuxcontainer.framework.avbpubkey
+
+On LineageOS the directory is `vendor/lineage-priv/keys`, with the overrides
+in its `keys.mk`. A build for a development device can keep the development
+keys. To change the keys of a device, flash a system image with the new ones,
+and first remove the updates of the APEX and of the app signed with the old
+ones (the data of the containers stays).
 
 ## Containers and their networks
 

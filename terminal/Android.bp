@@ -104,7 +104,8 @@ android_app {
     // Android 17 and later only (as the APEX)
     min_sdk_version: "37",
     privileged: true,
-    // Our own key, not the platform's: the same app installs on any firmware
+    // A key of its own, not the platform's, so that one app installs on any
+    // firmware: a development key here (README.md, Signing)
     certificate: ":linuxcontainer.framework.certificate",
     system_ext_specific: true,
     static_libs: [
@@ -156,7 +157,7 @@ prebuilt_etc {
 }
 
 // The app as built above, in the APEX: its libraries are not available to
-// an APEX, a built APK is (signed already, with the key of the APEX)
+// an APEX, a built APK is (signed already)
 android_app_import {
     name: "LinuxTerminalApex",
     apk: ":LinuxTerminal",
