@@ -1,0 +1,258 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Daniele Baracchi <daniele.baracchi@gmail.com>
+Date: Fri, 27 Nov 2026 15:59:45 +0100
+Subject: [PATCH] WM Shell: captions from the task description, for the
+ activities that ask
+
+Windows of other environments, such as the programs of Linux containers
+shown by a Wayland compositor, share the app and activity of the
+compositor: the caption showed its name and icon for all of them. An
+activity with the linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION
+meta-data gets the label and icon of its task description in the caption
+instead (the icon in memory, or in the file the system saved it to), and
+the caption follows them as they change. Other activities are unchanged.
+
+Feature: linux-container
+Assisted-by: LLM
+---
+ .../DesktopModeWindowDecoration.java          | 20 ++++-
+ .../caption/AppHeaderController.kt            | 24 ++++++
+ .../WindowDecorTaskResourceLoaderImpl.kt      | 77 ++++++++++++++++++-
+ 3 files changed, 118 insertions(+), 3 deletions(-)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java
+index 5b9a63dcc..235ab95c0 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecoration.java
+@@ -155,6 +155,10 @@ import java.util.function.Supplier;
+ @Deprecated
+ public class DesktopModeWindowDecoration extends WindowDecoration<WindowDecorLinearLayout>
+         implements HandleMenuController, ManageWindowsMenuController, LayoutMenuController {
++    /* The label and icon file of the task description the caption was loaded with */
++    private String mLoadedLabel;
++    private String mLoadedIconFile;
++
+     private static final String TAG = "DesktopModeWindowDecoration";
+ 
+     @VisibleForTesting
+@@ -591,10 +595,22 @@ public class DesktopModeWindowDecoration extends WindowDecoration<WindowDecorLin
+             return;
+         }
+ 
+-        if (oldRootView != mResult.mRootView && taskInfo.isVisibleRequested) {
++        final ActivityManager.TaskDescription description = taskInfo.taskDescription;
++        final String label = description != null && description.getLabel() != null
++                ? description.getLabel() : null;
++        final String iconFile = description != null ? description.getIconFilename() : null;
++        final boolean newRoot = oldRootView != mResult.mRootView;
++        if (newRoot && taskInfo.isVisibleRequested) {
+             disposeStatusBarInputLayer();
+             mWindowDecorViewHolder = createViewHolder();
+-            // Load these only when first creating the view.
++        }
++        // Load these when first creating the view, and again as the task description
++        // changes (windows whose caption shows its label and icon)
++        if ((newRoot && taskInfo.isVisibleRequested)
++                || !java.util.Objects.equals(label, mLoadedLabel)
++                || !java.util.Objects.equals(iconFile, mLoadedIconFile)) {
++            mLoadedLabel = label;
++            mLoadedIconFile = iconFile;
+             loadTaskNameAndIconInBackground((name, icon) -> {
+                 final AppHeaderViewHolder appHeader = asAppHeader(mWindowDecorViewHolder);
+                 if (appHeader != null) {
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt
+index 036ba0cf5..f75e1180e 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/caption/AppHeaderController.kt
+@@ -182,6 +182,9 @@ class AppHeaderController(
+     private var isLayoutMenuHovered = false
+     private var isAppHeaderMaximizeButtonHovered = false
+     private var loadAppInfoJob: Job? = null
++    /* The task description the name and icon were loaded with */
++    private var loadedLabel: String? = null
++    private var loadedIcon: Any? = null
+ 
+     override fun relayout(
+         params: RelayoutParams,
+@@ -240,11 +243,30 @@ class AppHeaderController(
+             updateLayoutMenu(startT)
+ 
+             updateViewHolder(params.hasGlobalFocus)
++            reloadAppInfoIfDescriptionChanged()
+ 
+             notifyCaptionStateChanged()
+             return captionLayout
+         }
+ 
++    /* A new label or icon in the task description: the header shows it */
++    private fun reloadAppInfoIfDescriptionChanged() {
++        val label = taskInfo.taskDescription?.label
++        val icon = taskInfo.taskDescription?.iconFilename
++        if (label == loadedLabel && icon == loadedIcon) return
++        loadedLabel = label
++        loadedIcon = icon
++        val holder = viewHolder
++        loadAppInfoJob?.cancel()
++        loadAppInfoJob =
++            mainScope.launch {
++                val (name, headerIcon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)
++                holder.setAppName(name)
++                holder.setAppIcon(headerIcon)
++                notifyCaptionStateChanged()
++            }
++    }
++
+     override fun getCaptionTopPadding(): Int {
+         if (!inFullImmersive) {
+             return 0
+@@ -629,6 +651,8 @@ class AppHeaderController(
+                 decorThemeUtilFactory = decorThemeUtilFactory,
+             )
+ 
++        loadedLabel = taskInfo.taskDescription?.label
++        loadedIcon = taskInfo.taskDescription?.iconFilename
+         loadAppInfoJob =
+             mainScope.launch {
+                 val (name, icon) = taskResourceLoader.getNameAndHeaderIcon(taskInfo)
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt
+index 6ccc343b7..c7ff70ba8 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/common/WindowDecorTaskResourceLoaderImpl.kt
+@@ -16,12 +16,14 @@
+ package com.android.wm.shell.windowdecor.common
+ 
+ import android.annotation.DimenRes
++import android.app.ActivityManager
+ import android.app.ActivityManager.RunningTaskInfo
+ import android.content.Context
+ import android.content.pm.ActivityInfo
+ import android.content.pm.PackageManager
+ import android.content.pm.PackageManager.NameNotFoundException
+ import android.graphics.Bitmap
++import android.graphics.drawable.BitmapDrawable
+ import android.os.Handler
+ import android.os.LocaleList
+ import android.os.UserHandle
+@@ -144,6 +146,10 @@ class WindowDecorTaskResourceLoaderImpl(
+             cachedResources != null &&
+                 taskInfo.getConfiguration().getLocales().equals(localeListActiveOnCacheTime)
+         ) {
++            if (cachedResources.fromTaskDescription) {
++                withTaskDescription(taskInfo, cachedResources, callback)
++                return
++            }
+             callback(cachedResources.appName, cachedResources.appIcon)
+             return
+         }
+@@ -154,6 +160,10 @@ class WindowDecorTaskResourceLoaderImpl(
+                 taskToResourceCache[taskInfo.taskId] = resources
+             }
+             localeListOnCache[taskInfo.taskId] = taskInfo.getConfiguration().getLocales()
++            if (resources.fromTaskDescription) {
++                withTaskDescription(taskInfo, resources, callback)
++                return@launch
++            }
+             callback(resources.appName, resources.appIcon)
+         }
+     }
+@@ -183,6 +193,7 @@ class WindowDecorTaskResourceLoaderImpl(
+         existingTasks.remove(taskInfo.taskId)
+         taskToResourceCache.remove(taskInfo.taskId)
+         localeListOnCache.remove(taskInfo.taskId)
++        taskDescriptionIcons.remove(taskInfo.taskId)
+     }
+ 
+     private fun checkWindowDecorExists(taskInfo: RunningTaskInfo) {
+@@ -209,6 +220,8 @@ class WindowDecorTaskResourceLoaderImpl(
+                     appIcon = appIcon,
+                     veilIcon = veilIcon,
+                     shouldCacheResult = true,
++                    fromTaskDescription =
++                        activityInfo.metaData?.getBoolean(CAPTION_FROM_TASK_DESCRIPTION) == true,
+                 )
+             } catch (e: NameNotFoundException) {
+                 Slog.e(TAG, "Failed to get app resources")
+@@ -230,7 +243,7 @@ class WindowDecorTaskResourceLoaderImpl(
+         }
+ 
+     private fun getActivityInfo(taskInfo: RunningTaskInfo, pm: PackageManager): ActivityInfo {
+-        return pm.getActivityInfo(taskInfo.component(), /* flags= */ 0)
++        return pm.getActivityInfo(taskInfo.component(), PackageManager.GET_META_DATA)
+     }
+ 
+     private fun assertMainThread() {
+@@ -246,8 +259,67 @@ class WindowDecorTaskResourceLoaderImpl(
+         val appIcon: Bitmap,
+         val veilIcon: Bitmap,
+         val shouldCacheResult: Boolean,
++        /* The activity asks for the label and icon of its task description */
++        val fromTaskDescription: Boolean = false,
+     )
+ 
++    /* Header icons made from task description icons, by the bitmap they come from */
++    private val taskDescriptionIcons = HashMap<Int, Pair<Any, Bitmap>>()
++
++    /*
++     * The name and icon of an activity that declares CAPTION_FROM_TASK_DESCRIPTION
++     * (windows of other environments, such as the programs of Linux containers): those
++     * of its task description, else those of the app
++     */
++    private fun withTaskDescription(
++        taskInfo: RunningTaskInfo,
++        resources: AppResources,
++        callback: (CharSequence, Bitmap) -> Unit,
++    ) {
++        val description = taskInfo.taskDescription
++        val label = description?.label?.takeIf { it.isNotEmpty() } ?: resources.appName
++        if (description == null) {
++            callback(label, resources.appIcon)
++            return
++        }
++        /* The icon: in memory, or in the file the system saved it to */
++        val key: Any? = description.inMemoryIcon ?: description.iconFilename
++        if (key == null) {
++            callback(label, resources.appIcon)
++            return
++        }
++        val cached = taskDescriptionIcons[taskInfo.taskId]
++        if (cached != null && cached.first == key) {
++            callback(label, cached.second)
++            return
++        }
++        mainScope.launch {
++            val bitmap =
++                description.inMemoryIcon
++                    ?: withContext(bgDispatcher) {
++                        try {
++                            ActivityManager.TaskDescription.loadTaskDescriptionIcon(
++                                description.iconFilename,
++                                taskInfo.userId,
++                            )
++                        } catch (e: RuntimeException) {
++                            null
++                        }
++                    }
++            if (bitmap == null) {
++                callback(label, resources.appIcon)
++                return@launch
++            }
++            val icon =
++                headerIconFactory.createIconBitmap(
++                    BitmapDrawable(null as android.content.res.Resources?, bitmap),
++                    /* scale= */ 1f,
++                )
++            taskDescriptionIcons[taskInfo.taskId] = Pair(key, icon)
++            callback(label, icon)
++        }
++    }
++
+     private fun dump(pw: PrintWriter, prefix: String) {
+         val innerPrefix = "$prefix  "
+         pw.println("${prefix}$TAG")
+@@ -266,3 +338,6 @@ fun Context.createIconFactory(@DimenRes dimensions: Int): BaseIconFactory {
+     val iconSize = resources.getDimensionPixelSize(dimensions)
+     return BaseIconFactory(this, densityDpi, iconSize)
+ }
++
++/** Meta-data of an activity whose caption shows the label and icon of its task description. */
++const val CAPTION_FROM_TASK_DESCRIPTION = "linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION"

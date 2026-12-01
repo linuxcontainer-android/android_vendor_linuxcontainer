@@ -63,17 +63,26 @@ The release keeps its signature, so its updates install on the device too.
 The policy (`sepolicy/`) always comes from the sources: use those of the
 release, with the policy version the APEX needs.
 
-It also needs, in the manifest:
+To get it, with the `system/sepolicy` it needs, copy
+`manifests/linuxcontainer.xml` into `.repo/local_manifests/` of a LineageOS 24
+checkout and run `repo sync`. That `system/sepolicy`, the branch
+`lineage-24.0-linuxcontainer` of
+<https://github.com/linuxcontainer-android/android_system_sepolicy>, has the
+`linux_container_domain` attribute: the exemptions of the domains of the
+framework from the rules on mounting, on executing their own files, on dac
+and, within the user namespaces of the containers, on setting file
+capabilities.
 
- - a `system/sepolicy` with the `linux_container_domain` attribute: the
-   exemptions of the domains of the framework from the rules on mounting, on
-   executing their own files, on dac and, within the user namespaces of the
-   containers, on setting file capabilities (the branch
-   `lineage-24.0-linuxcontainer` of
-   <https://github.com/linuxcontainer-android/android_system_sepolicy>);
- - optionally `frameworks/base` with the captions from the task description
-   in WM Shell (`linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION`), for
-   the titles and icons of the Wayland windows.
+Optionally, the titles and icons of the Wayland windows in the captions of
+desktop windowing need a patch of `frameworks/base` (WM Shell,
+`linuxcontainer.window.CAPTION_FROM_TASK_DESCRIPTION`). After each
+`repo sync`, from the top of the tree:
+
+    vendor/linuxcontainer/patches/apply.sh
+
+It commits the patch, and does nothing where it is applied already. The build
+does not run it: it would change sources while the build reads them, and
+`repo sync` would not find the checkout as it left it.
 
 ## Versions
 
@@ -150,3 +159,12 @@ Android's and connects to 127.0.0.1 of the container.
    userdata held directly by its filesystem (no metadata encryption device
    below it), set `apexd.config.use_fiemap=false`, or apexd's dm-linear on
    userdata fails with EBUSY.
+
+## License
+
+Apache License 2.0 (`LICENSE`). `terminal/termux/` is the terminal emulator
+and view of Termux, under the same license; `terminal/jni/display/protocol/`
+has Wayland protocols, with their own notices; the keymap
+`terminal/res/raw/keymap_us.xkb` comes from xkeyboard-config
+(`terminal/LICENSE.xkeyboard-config`). The launcher and toolbar icons from
+Material Symbols (Apache 2.0) say so.

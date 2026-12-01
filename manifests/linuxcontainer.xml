@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  Linux Container Framework for LineageOS 24.
+  Copy into .repo/local_manifests/ of a lineage-24.0 checkout, then repo sync.
+-->
+<manifest>
+  <remote name="linuxcontainer" fetch="https://github.com/linuxcontainer-android" />
+
+  <project name="android_vendor_linuxcontainer" path="vendor/linuxcontainer" remote="linuxcontainer" revision="lineage-24.0" />
+
+  <!-- system/sepolicy of LineageOS, with the linux_container_domain attribute -->
+  <remove-project name="LineageOS/android_system_sepolicy" />
+  <project name="android_system_sepolicy" path="system/sepolicy" remote="linuxcontainer" revision="lineage-24.0-linuxcontainer" groups="pdk" />
+</manifest>
