@@ -87,13 +87,13 @@ class TerminalSettings(context: Context) {
 
     fun user(): String {
         val u = prefs.getString(USER, "user").orEmpty().trim()
-        return if (u.matches(USER_NAME)) u else "user"
+        return if (u.matches(ContainerUsers.NAME)) u else "user"
     }
 
     /** The user of the sessions of a container: its own, or that of the Terminal. */
     fun user(container: String): String =
         prefs.getString(CONTAINER_USER_PREFIX + container, null)?.trim()
-            ?.takeIf { it.matches(USER_NAME) } ?: user()
+            ?.takeIf { it.matches(ContainerUsers.NAME) } ?: user()
 
     /** Whether the container has a user of its own (or that of the Terminal). */
     fun hasUser(container: String): Boolean = prefs.contains(CONTAINER_USER_PREFIX + container)
@@ -126,7 +126,6 @@ class TerminalSettings(context: Context) {
         const val DESKTOP_PREFIX = "desktop_command."
         const val CONTAINER_USER_PREFIX = "user."
         const val LOGIN_PREFIX = "login."
-        val USER_NAME = Regex("[a-z_][a-z0-9_.-]{0,31}")
         const val META_KEY = "meta_key"
         /* Not set: the device's */
         const val META_KEY_DEVICE = -1

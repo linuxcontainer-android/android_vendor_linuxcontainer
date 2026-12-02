@@ -252,7 +252,7 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                         if (state == ContainerState.RUNNING) {
                             ContainerUsers.list(s, name) to true
                         } else {
-                            s.listUsers(name).filter { ContainerUsers.validName(it) }
+                            s.listUsers(name).toList()
                                 .map { ContainerUsers.User(it, false) } to false
                         }
                     }

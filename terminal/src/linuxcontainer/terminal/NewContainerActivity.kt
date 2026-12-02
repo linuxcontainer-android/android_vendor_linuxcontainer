@@ -107,7 +107,7 @@ class NewContainerActivity : CollapsingToolbarBaseActivity() {
                 true
             }
 
-            /* The users, one to start with (as before: the user of the Terminal, administrator) */
+            /* The users, one to start with (the user of the Terminal, administrator) */
             val first = TerminalSettings(requireContext()).user()
             if (users.isEmpty()) {
                 users += SessionService.NewUser(first, "", true)

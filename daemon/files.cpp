@@ -30,9 +30,8 @@ namespace linuxcontainerd {
 
 using ::android::base::unique_fd;
 
-namespace {
-
-int OpenInRoot(int root_fd, const std::string& path, int flags, mode_t mode = 0) {
+int OpenInContainer(int root_fd, const std::string& path, int flags, mode_t mode) {
+    if (root_fd < 0) return -EBADF;
     struct open_how how = {};
     how.flags = static_cast<uint64_t>(flags) | O_CLOEXEC;
     how.mode = (flags & O_CREAT) ? mode : 0;
@@ -40,6 +39,16 @@ int OpenInRoot(int root_fd, const std::string& path, int flags, mode_t mode = 0)
     int fd = static_cast<int>(syscall(__NR_openat2, root_fd, path.c_str(), &how, sizeof(how)));
     return fd < 0 ? -errno : fd;
 }
+
+bool ValidUser(const std::string& user) {
+    auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+    if (user.empty() || user.size() > 32 || !(lower(user[0]) || user[0] == '_')) return false;
+    for (char c : user)
+        if (!lower(c) && !(c >= '0' && c <= '9') && c != '_' && c != '.' && c != '-') return false;
+    return true;
+}
+
+namespace {
 
 bool ValidPath(const std::string& path) {
     return !path.empty() && path[0] == '/' && path.find('\0') == std::string::npos &&
@@ -86,7 +95,7 @@ namespace {
 
 /* The /etc/passwd of a container, empty if it has none */
 std::string ReadPasswd(int root_fd) {
-    int fd = OpenInRoot(root_fd, "/etc/passwd", O_RDONLY);
+    int fd = OpenInContainer(root_fd, "/etc/passwd", O_RDONLY);
     if (fd < 0) return "";
     std::string text;
     char buf[4096];
@@ -103,8 +112,8 @@ std::vector<std::string> ListUsers(int root_fd) {
     for (const std::string& line : ::android::base::Split(ReadPasswd(root_fd), "\n")) {
         std::vector<std::string> f = ::android::base::Split(line, ":");
         uid_t uid;
-        if (f.size() >= 6 && ::android::base::ParseUint(f[2], &uid) && uid >= 1000 &&
-            uid < 60000 && f[5].starts_with("/home/"))
+        if (f.size() >= 6 && ValidUser(f[0]) && ::android::base::ParseUint(f[2], &uid) &&
+            uid >= 1000 && uid < 60000 && f[5].starts_with("/home/"))
             users.emplace_back(uid, f[0]);
     }
     std::sort(users.begin(), users.end());
@@ -143,8 +152,8 @@ int UserFiles::OpenParent(const std::string& path, unique_fd* dir, std::string* 
     size_t slash = path.find_last_of('/');
     *base = path.substr(slash + 1);
     if (base->empty() || *base == "." || *base == "..") return EINVAL;
-    int fd = OpenInRoot(root_fd_, slash == 0 ? "/" : path.substr(0, slash),
-                        O_PATH | O_DIRECTORY);
+    int fd = OpenInContainer(root_fd_, slash == 0 ? "/" : path.substr(0, slash),
+                             O_PATH | O_DIRECTORY);
     if (fd < 0) return -fd;
     dir->reset(fd);
     return 0;
@@ -152,7 +161,7 @@ int UserFiles::OpenParent(const std::string& path, unique_fd* dir, std::string* 
 
 int UserFiles::List(const std::string& path, std::vector<FileInfo>* entries) {
     if (!ValidPath(path)) return EINVAL;
-    int fd = OpenInRoot(root_fd_, path, O_RDONLY | O_DIRECTORY);
+    int fd = OpenInContainer(root_fd_, path, O_RDONLY | O_DIRECTORY);
     if (fd < 0) return -fd;
     DIR* dir = fdopendir(fd);
     if (!dir) {
@@ -167,7 +176,7 @@ int UserFiles::List(const std::string& path, std::vector<FileInfo>* entries) {
         info.name = e->d_name;
         if (S_ISLNK(st.st_mode)) {
             /* What a link points to, within the container */
-            int target = OpenInRoot(root_fd_, path + "/" + e->d_name, O_PATH);
+            int target = OpenInContainer(root_fd_, path + "/" + e->d_name, O_PATH);
             if (target < 0 || fstat(target, &st) < 0) {
                 if (target >= 0) close(target);
                 continue;
@@ -185,7 +194,7 @@ int UserFiles::List(const std::string& path, std::vector<FileInfo>* entries) {
 
 int UserFiles::Stat(const std::string& path, FileInfo* info) {
     if (!ValidPath(path)) return EINVAL;
-    int fd = OpenInRoot(root_fd_, path, O_PATH);
+    int fd = OpenInContainer(root_fd_, path, O_PATH);
     if (fd < 0) return -fd;
     struct stat st;
     int err = fstat(fd, &st) < 0 ? errno : 0;
@@ -204,11 +213,11 @@ int UserFiles::Open(const std::string& path, int flags, unique_fd* out) {
     int fd = -ENOENT;
     if (flags & O_CREAT) {
         /* A new file has the usual modes (the umask of the service is 077) */
-        fd = OpenInRoot(root_fd_, path, (flags & ~O_TRUNC) | O_EXCL, 0644);
+        fd = OpenInContainer(root_fd_, path, (flags & ~O_TRUNC) | O_EXCL, 0644);
         if (fd >= 0) fchmod(fd, 0644);
-        if (fd == -EEXIST) fd = OpenInRoot(root_fd_, path, flags & ~O_CREAT);
+        if (fd == -EEXIST) fd = OpenInContainer(root_fd_, path, flags & ~O_CREAT);
     } else {
-        fd = OpenInRoot(root_fd_, path, flags);
+        fd = OpenInContainer(root_fd_, path, flags);
     }
     if (fd < 0) return -fd;
     struct stat st;

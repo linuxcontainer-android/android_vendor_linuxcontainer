@@ -20,6 +20,19 @@ struct FileInfo {
     bool writable = false;
 };
 
+/*
+ * Opens PATH in the container whose root is ROOT_FD, resolved within that
+ * root (its links stay inside it, no magic links): the fd, or -errno
+ */
+int OpenInContainer(int root_fd, const std::string& path, int flags, mode_t mode = 0);
+
+/*
+ * Whether USER may be the name of a user of a container: the names useradd
+ * accepts by default; never a path, an option or an id. The Terminal app
+ * applies the same rule (ContainerUsers.NAME).
+ */
+bool ValidUser(const std::string& user);
+
 /* uid and gid of USER in the container whose root is ROOT_FD (its /etc/passwd) */
 bool LookupUser(int root_fd, const std::string& user, uid_t* uid, gid_t* gid);
 

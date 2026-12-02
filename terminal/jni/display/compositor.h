@@ -245,7 +245,6 @@ class Display {
     void SurfaceDestroyed(Surface* s);
     void ToplevelCreated(Surface* s);
     void ToplevelDestroyed(Surface* s);
-    void PopupCreated(Surface* s, Surface* parent, wl_resource* positioner);
     void PopupDestroyed(Surface* s);
     void SendConfigure(Surface* s);
     Toplevel* RootToplevel(Surface* s);

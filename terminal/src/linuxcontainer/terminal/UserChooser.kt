@@ -22,7 +22,7 @@ object UserChooser {
                 } catch (e: Exception) {
                     null
                 }
-            }.orEmpty().filter { it.matches(TerminalSettings.USER_NAME) } + "root"
+            }.orEmpty() + "root"
             val default = TerminalSettings(activity).user(container)
             val menu = PopupMenu(activity, anchor)
             menu.menu.add(0, LOGIN, 0, R.string.session_login)

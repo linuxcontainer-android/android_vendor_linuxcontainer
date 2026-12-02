@@ -26,7 +26,8 @@ object ContainerUsers {
     /** Its command failed: its exit status, and what it said. */
     class Failed(message: String) : IOException(message)
 
-    private val NAME = Regex("^[a-z_][a-z0-9_-]{0,31}$")
+    /* The rule of the service (ValidUser): the names useradd accepts by default */
+    val NAME = Regex("[a-z_][a-z0-9_.-]{0,31}")
 
     fun validName(name: String): Boolean = NAME.matches(name)
 
@@ -35,7 +36,7 @@ object ContainerUsers {
         "g=; for x in sudo wheel admin; do grep -q \"^\$x:\" /etc/group && { g=\$x; break; }; done; "
 
     fun list(service: ILinuxContainerService, container: String): List<User> {
-        val names = service.listUsers(container).filter { validName(it) }
+        val names = service.listUsers(container).toList()
         if (names.isEmpty()) return emptyList()
         /* Per user: administrator (1/0), and its password: set, none (empty), locked (!, *) */
         val (_, out) = run(service, container,

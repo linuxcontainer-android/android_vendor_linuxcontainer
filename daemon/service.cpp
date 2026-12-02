@@ -71,18 +71,6 @@ constexpr char kDisplayProfile[] =
         "    mkdir -p -m 0700 \"$XDG_RUNTIME_DIR\" && export XDG_RUNTIME_DIR\n"
         "fi\n";
 
-/* PATH within the root of the container (the init INIT): links stay inside it */
-/* A file of the container whose root is ROOT_FD (the one its init handed over) */
-unique_fd OpenInContainer(int root_fd, const char* path, int flags, mode_t mode = 0) {
-    if (root_fd < 0) return {};
-    struct open_how how = {};
-    how.flags = static_cast<uint64_t>(flags) | O_CLOEXEC;
-    how.mode = mode;
-    how.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
-    return unique_fd(static_cast<int>(
-            syscall(__NR_openat2, root_fd, path, &how, sizeof(how))));
-}
-
 /*
  * The Wayland display of a container: a socket at /run/lcf/wayland-0 in it
  * (/run is our tmpfs, which its init keeps), for any of its users, and the
@@ -116,7 +104,7 @@ class ScopedFsId {
 
 /* A listening socket at /run/lcf/NAME in the container whose root is INIT */
 unique_fd BindDisplaySocket(int init, const char* name) {
-    unique_fd run = OpenInContainer(init, "/run", O_PATH | O_DIRECTORY);
+    unique_fd run(OpenInContainer(init, "/run", O_PATH | O_DIRECTORY));
     if (run < 0) {
         PLOG(WARNING) << "display: /run";
         return {};
@@ -151,8 +139,8 @@ unique_fd CreateDisplaySocket(int init) {
     unique_fd fd = BindDisplaySocket(init, "wayland-0");
     if (fd < 0) return {};
 
-    unique_fd profile = OpenInContainer(init, "/etc/profile.d/lcf-display.sh",
-                                        O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+    unique_fd profile(OpenInContainer(init, "/etc/profile.d/lcf-display.sh",
+                                      O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644));
     if (profile >= 0) {
         fchmod(profile.get(), 0644);
         if (write(profile.get(), kDisplayProfile, sizeof(kDisplayProfile) - 1) < 0)
@@ -180,14 +168,6 @@ Status Error(int code, const std::string& msg) {
 bool ValidName(const std::string& name) {
     if (name.empty() || name.size() > 64 || name[0] == '.') return false;
     for (char c : name)
-        if (!isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.')
-            return false;
-    return true;
-}
-
-bool ValidUser(const std::string& user) {
-    if (user.empty() || user.size() > 32 || user[0] == '-') return false;
-    for (char c : user)
         if (!isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.')
             return false;
     return true;
@@ -931,15 +911,16 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
 
     /* The pseudo-terminal lives in the devpts instance of the container */
-    unique_fd master;
+    int master_fd;
     {
         /* Its terminal is the root's of the container (as its devpts maps it) */
         ScopedFsId as_root(c.idmap_base, c.idmap_base);
-        master = OpenInContainer(c.root.get(), "/dev/pts/ptmx", O_RDWR | O_NOCTTY);
+        master_fd = OpenInContainer(c.root.get(), "/dev/pts/ptmx", O_RDWR | O_NOCTTY);
     }
-    if (master < 0)
+    if (master_fd < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED,
-                     std::string("open /dev/pts/ptmx: ") + strerror(errno));
+                     std::string("open /dev/pts/ptmx: ") + strerror(-master_fd));
+    unique_fd master(master_fd);
     int unlock = 0, ptn = -1;
     if (ioctl(master.get(), TIOCSPTLCK, &unlock) < 0 || ioctl(master.get(), TIOCGPTN, &ptn) < 0)
         return Error(ILinuxContainerService::ERROR_TERMINAL_FAILED, "pty setup failed");
