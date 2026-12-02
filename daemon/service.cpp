@@ -18,6 +18,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstring>
@@ -45,7 +46,10 @@ namespace linuxcontainerd {
 
 using ::android::base::unique_fd;
 using ::ndk::ScopedFileDescriptor;
+using ::aidl::linuxcontainer::DiskUsage;
 using ::aidl::linuxcontainer::ILinuxContainerService;
+using ::aidl::linuxcontainer::Network;
+using ::aidl::linuxcontainer::PortForward;
 
 namespace {
 
@@ -71,11 +75,6 @@ constexpr char kDisplayProfile[] =
         "    mkdir -p -m 0700 \"$XDG_RUNTIME_DIR\" && export XDG_RUNTIME_DIR\n"
         "fi\n";
 
-/*
- * The Wayland display of a container: a socket at /run/lcf/wayland-0 in it
- * (/run is our tmpfs, which its init keeps), for any of its users, and the
- * profile that points its login shells to it
- */
 /* Whether a container has a network namespace of its own (not Android's) */
 bool OwnNetwork(const std::vector<unique_fd>& ns) {
     struct stat theirs, ours;
@@ -135,6 +134,11 @@ unique_fd BindDisplaySocket(int init, const char* name) {
     return fd;
 }
 
+/*
+ * The Wayland display of a container: a socket at /run/lcf/wayland-0 in it
+ * (/run is our tmpfs, which its init keeps), for any of its users, and the
+ * profile that points its login shells to it
+ */
 unique_fd CreateDisplaySocket(int init) {
     unique_fd fd = BindDisplaySocket(init, "wayland-0");
     if (fd < 0) return {};
@@ -435,7 +439,7 @@ Status LinuxContainerService::start(const std::string& name) {
     std::string console_arg = std::to_string(console_wr.get());
     std::string base_arg = std::to_string(base);
     std::string cgroup_arg = std::to_string(cgroup.get());
-    std::string net_arg = config.network;
+    std::string net_arg = NetworkName(config.network);
     char* const argv[] = {const_cast<char*>("linuxcontainerd"), const_cast<char*>("--init"),
                           image.data(), mount_point.data(), const_cast<char*>(name.c_str()),
                           fd_arg.data(), init_arg.data(), console_arg.data(), base_arg.data(),
@@ -505,9 +509,8 @@ Status LinuxContainerService::start(const std::string& name) {
         c.desktop_display = BindDisplaySocket(c.root.get(), "wayland-desktop");
     }
     /* Its forwarded ports, with a network of its own */
-    std::vector<Forward> forwards;
-    if (config.network != "shared" && ParseForwards(config.ports, &forwards) && !forwards.empty())
-        forwarder_.Start(name, c.ns[kNsNet].get(), forwards);
+    if (config.network != Network::SHARED && !config.forwards.empty())
+        forwarder_.Start(name, c.ns[kNsNet].get(), config.forwards);
     SetState(name, ContainerState::RUNNING);
     return Status::ok();
 }
@@ -647,7 +650,7 @@ Status LinuxContainerService::createContainer(const std::string& name,
     return Status::ok();
 }
 
-Status LinuxContainerService::getDiskUsage(const std::string& name, std::vector<int64_t>* usage) {
+Status LinuxContainerService::getDiskUsage(const std::string& name, DiskUsage* usage) {
     if (Status s = CheckOn(); !s.isOk()) return s;
     if (!Exists(name) || !Visible(name))
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
@@ -655,7 +658,8 @@ Status LinuxContainerService::getDiskUsage(const std::string& name, std::vector<
     if (stat(Image(name).c_str(), &st) < 0)
         return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, name + ": " + strerror(errno));
     /* The image is sparse: the blocks it has are what it takes */
-    *usage = {static_cast<int64_t>(st.st_blocks) * 512, static_cast<int64_t>(st.st_size)};
+    usage->usedBytes = static_cast<int64_t>(st.st_blocks) * 512;
+    usage->sizeBytes = st.st_size;
     return Status::ok();
 }
 
@@ -856,7 +860,9 @@ Status LinuxContainerService::getConfig(
     out->swapMaxBytes = config.limits.swap_max;
     out->pidsMax = static_cast<int32_t>(config.limits.pids_max);
     out->network = config.network;
-    out->ports = config.ports;
+    out->ports.clear();
+    for (const Forward& f : config.forwards)
+        out->ports.push_back({.hostPort = f.host, .containerPort = f.container});
     return Status::ok();
 }
 
@@ -874,17 +880,18 @@ Status LinuxContainerService::setConfig(
     Config config = LoadConfig(ConfigPath(name));  // its owner and users stay
     config.image_init = in.imageInit;
     config.limits = Limits{in.memoryMaxBytes, in.swapMaxBytes, in.pidsMax};
-    if (!in.network.empty()) {
-        if (!ValidNetwork(in.network))
-            return Error(ILinuxContainerService::ERROR_INVALID_STATE,
-                         name + ": invalid network " + in.network);
-        config.network = in.network;
+    /* An enum of AIDL carries any value of its type */
+    auto networks = ndk::enum_range<Network>();
+    if (std::find(networks.begin(), networks.end(), in.network) == networks.end())
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": invalid network");
+    config.network = in.network;
+    config.forwards.clear();
+    for (const PortForward& p : in.ports) {
+        if (p.hostPort < 1 || p.hostPort > 65535 || p.containerPort < 1 || p.containerPort > 65535)
+            return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": invalid port");
+        config.forwards.push_back(
+                {static_cast<uint16_t>(p.hostPort), static_cast<uint16_t>(p.containerPort)});
     }
-    std::vector<Forward> forwards;
-    if (!ParseForwards(in.ports, &forwards))
-        return Error(ILinuxContainerService::ERROR_INVALID_STATE,
-                     name + ": invalid ports " + in.ports);
-    config.ports = FormatForwards(forwards);
     if (!SaveConfig(ConfigPath(name), config))
         return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + ": cannot save");
     std::lock_guard<std::mutex> l(mu_);

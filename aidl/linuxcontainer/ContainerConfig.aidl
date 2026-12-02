@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package linuxcontainer;
 
+import linuxcontainer.Network;
+import linuxcontainer.PortForward;
+
 /** The settings of a container (getConfig gives them with the defaults in place). */
 parcelable ContainerConfig {
     /**
@@ -14,15 +17,11 @@ parcelable ContainerConfig {
     long swapMaxBytes;
     /** Most processes and threads. */
     int pidsMax;
+    /** Its network. Applies at the next start. */
+    Network network = Network.SHARED;
     /**
-     * Its network: "shared" (Android's), "isolated" (none: loopback only) or
-     * "private" (its own, behind Android's, as a tethered device). Applies at
-     * the next start.
+     * Ports of Android forwarded to ports of the container, with a network of
+     * its own. Applies at the next start.
      */
-    @utf8InCpp String network;
-    /**
-     * Ports of Android forwarded to ports of the container (TCP), with a
-     * network of its own: "8080:80,2222:22". Applies at the next start.
-     */
-    @utf8InCpp String ports;
+    PortForward[] ports = {};
 }

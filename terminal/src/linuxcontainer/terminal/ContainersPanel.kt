@@ -198,8 +198,8 @@ class ContainersPanel(private val activity: AppCompatActivity, private val host:
                         state = service.getState(name)
                         try {
                             val usage = service.getDiskUsage(name)
-                            used = usage[0]
-                            size = usage[1]
+                            used = usage.usedBytes
+                            size = usage.sizeBytes
                         } catch (e: Exception) {
                             Log.w(TAG, "getDiskUsage $name", e)
                         }

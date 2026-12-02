@@ -384,7 +384,7 @@ class NewContainerActivity : CollapsingToolbarBaseActivity() {
             ctx.startForegroundService(Intent(ctx, SessionService::class.java))
             val setup = SessionService.Setup(
                 imageInit = pref<SwitchPreferenceCompat>(IMAGE_INIT).isChecked,
-                network = pref<ListPreference>(NETWORK).value ?: "shared",
+                network = ContainerSettingsActivity.networkOf(pref<ListPreference>(NETWORK).value.orEmpty()),
                 users = users.toList(),
                 rootPassword = pref<EditTextPreference>(ROOT_PASSWORD).text.orEmpty(),
                 autoLogin = autoUser.takeIf { autoOn })

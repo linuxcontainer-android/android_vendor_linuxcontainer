@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 import linuxcontainer.ContainerState
 import linuxcontainer.ILinuxContainerCallback
 import linuxcontainer.ILinuxContainerService
+import linuxcontainer.Network
 import linuxcontainer.terminal.display.DisplayService
 
 /**
@@ -151,7 +152,7 @@ class SessionService : Service(), TerminalSessionClient {
                     null
                 }
             }
-            if (network == "private") privateNetworks.add(name)
+            if (network == Network.PRIVATE) privateNetworks.add(name)
         } else {
             privateNetworks.remove(name)
         }
@@ -264,7 +265,7 @@ class SessionService : Service(), TerminalSessionClient {
      * network, users, the password of root (none if empty), and the user its
      * sessions log in as (null: they start with a login prompt).
      */
-    class Setup(val imageInit: Boolean, val network: String, val users: List<NewUser>,
+    class Setup(val imageInit: Boolean, val network: Byte, val users: List<NewUser>,
                 val rootPassword: String, val autoLogin: String?)
 
     fun createContainer(image: LxcImages.Image, name: String, sizeBytes: Long, setup: Setup) {

@@ -54,6 +54,8 @@
 
 namespace linuxcontainerd {
 
+using ::aidl::linuxcontainer::Network;
+
 namespace {
 
 void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -122,7 +124,7 @@ void MakeDirs(const std::string& path) {
  * want of a resolv.conf) is taken back: what manages it in the image has its
  * link again, or makes it.
  */
-void SetupResolvConf(const std::string& root, const std::string& network) {
+void SetupResolvConf(const std::string& root, Network network) {
     const std::string path = root + "/etc/resolv.conf";
     struct stat st;
     bool exists = lstat(path.c_str(), &st) == 0;
@@ -148,7 +150,7 @@ void SetupResolvConf(const std::string& root, const std::string& network) {
             }
         }
     }
-    if (network != "shared") return;
+    if (network != Network::SHARED) return;
 
     if (exists && S_ISLNK(st.st_mode)) {
         char target[256];
@@ -348,7 +350,7 @@ void StartConsoleRelay(int master) {
  * directory, "."), sysfs on it already
  */
 bool SetupRootfs(const std::string& root, const std::string& hostname, bool image_init,
-                 const std::string& network, int* console_master) {
+                 Network network, int* console_master) {
     const unsigned long kNoExec = MS_NOSUID | MS_NODEV | MS_NOEXEC;
     MountOrLog("proc", root + "/proc", "proc", kNoExec);
     /*
@@ -516,7 +518,7 @@ static std::string FindImageInit(char* kind) {
  * BusyBox...), in the domain of the container's programs, told that it runs
  * in a container (container=, as LXC does). It manages its own cgroup subtree.
  */
-static void ExecImageInit(const std::string& init, char kind, const std::string& network) {
+static void ExecImageInit(const std::string& init, char kind, Network network) {
     if (SelinuxEnabled() && SetDomain("u:r:linuxcontainer:s0") < 0 && errno != EINVAL) {
         Log("setcon linuxcontainer: %s", strerror(errno));
         return;
@@ -537,7 +539,7 @@ static void ExecImageInit(const std::string& init, char kind, const std::string&
      */
     /* configfs and debugfs: the kernel's, which an unprivileged container cannot mount */
 #define LC_MASK_KERNEL_FS "systemd.mask=sys-kernel-config.mount", "systemd.mask=sys-kernel-debug.mount"
-    if (kind == kInitSystemd && network == "private") {
+    if (kind == kInitSystemd && network == Network::PRIVATE) {
         /* Its own network: networkd (DHCP on eth0) and resolved, as anywhere */
         execl(init.c_str(), init.c_str(), "--log-target=console", LC_MASK_KERNEL_FS,
               "systemd.mask=console-getty.service", nullptr);
@@ -634,7 +636,7 @@ bool PrepareRoot(int user, int mnt, int net, const std::string& image, const std
 /* The PID 1 of the container, once the supervisor is done with its root */
 [[noreturn]] void ContainerMain(const std::string& root, const std::string& hostname,
                                 int service_fd, bool image_init, int console_fd,
-                                const std::string& network) {
+                                Network network) {
     /*
      * Into its root while still the root of Android, whose directories lead
      * there; then the root of its own user namespace, for good
@@ -669,7 +671,7 @@ bool PrepareRoot(int user, int mnt, int net, const std::string& image, const std
     int console_master = -1;
     if (!SetupRootfs(".", hostname, image_init, network, &console_master)) _exit(1);
     /* A network of its own: its loopback, which it is the administrator of */
-    if (network != "shared" && !LoopbackUp()) Log("loopback: %s", strerror(errno));
+    if (network != Network::SHARED && !LoopbackUp()) Log("loopback: %s", strerror(errno));
 
     /* Its stdio was the daemon's: input from nowhere, output to the console (logcat) */
     int null = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -735,8 +737,12 @@ int RunContainerInit(int argc, char** argv) {
     int console_fd = atoi(argv[7]);
     uint32_t base = static_cast<uint32_t>(strtoul(argv[8], nullptr, 10));
     int cgroup_fd = atoi(argv[9]);
-    const std::string network = argv[10];
-    const bool own_net = network != "shared";
+    Network network;
+    if (!ParseNetwork(argv[10], &network)) {
+        Log("invalid network %s", argv[10]);
+        return 2;
+    }
+    const bool own_net = network != Network::SHARED;
     if (base < kIdmapFirst) {
         Log("invalid idmap base %s", argv[8]);
         return 2;
@@ -797,7 +803,7 @@ int RunContainerInit(int argc, char** argv) {
      * A private network: its link to Android's bridge, while the supervisor is
      * still in Android's network namespace (PrepareRoot leaves it)
      */
-    if (network == "private" &&
+    if (network == Network::PRIVATE &&
         !CreateContainerLink("lcv" + std::to_string((base - kIdmapFirst) / kIdmapStride),
                              ns[kNsNet]))
         return fail();

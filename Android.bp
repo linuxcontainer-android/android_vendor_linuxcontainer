@@ -94,6 +94,8 @@ cc_binary {
     stem: "lcctl",
     defaults: ["linuxcontainer_defaults"],
     srcs: ["lcctl/lcctl.cpp"],
+    // The names of the settings (config.h)
+    local_include_dirs: ["daemon"],
     apex_available: ["linuxcontainer.framework"],
     min_sdk_version: "37",
 }

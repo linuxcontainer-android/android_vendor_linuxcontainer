@@ -31,6 +31,8 @@ import kotlinx.coroutines.withContext
 import linuxcontainer.ContainerConfig
 import linuxcontainer.ContainerState
 import linuxcontainer.ILinuxContainerService
+import linuxcontainer.Network
+import linuxcontainer.PortForward
 
 /**
  * The settings of a container, as the settings of Android are: a change
@@ -86,8 +88,8 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 }
                 service = s
                 config = c
-                used = usage.getOrElse(0) { -1L }
-                size = usage.getOrElse(1) { -1L }
+                used = usage.usedBytes
+                size = usage.sizeBytes
                 show()
                 preferenceScreen.isEnabled = true
                 loadUsers()
@@ -106,8 +108,8 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
             slider(MEMORY, (config.memoryMaxBytes shr 20).toInt(), R.string.size_mb_value)
             slider(SWAP, (config.swapMaxBytes shr 20).toInt(), R.string.size_mb_value)
             slider(PIDS, config.pidsMax, 0)
-            pref<ListPreference>(NETWORK).value = config.network ?: "shared"
-            pref<EditTextPreference>(PORTS).text = config.ports.orEmpty().replace(",", ", ")
+            pref<ListPreference>(NETWORK).value = networkValue(config.network)
+            pref<EditTextPreference>(PORTS).text = formatPorts(config.ports.orEmpty())
             desktops(TerminalSettings(ctx).desktopCommand(name))
             showDisk()
         }
@@ -176,11 +178,13 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 true
             }
             pref<ListPreference>(NETWORK).setOnPreferenceChangeListener { _, v ->
-                change(restart = true) { network = v as String }
+                change(restart = true) { network = networkOf(v as String) }
                 false
             }
             pref<EditTextPreference>(PORTS).setOnPreferenceChangeListener { _, v ->
-                change(restart = true) { ports = (v as String).replace(" ", "") }
+                val ports = parsePorts(v as String)
+                if (ports == null) message(getString(R.string.ports_invalid))
+                else change(restart = true) { this.ports = ports }
                 false
             }
             /* The desktop is a setting of the app */
@@ -577,8 +581,8 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                         s.resizeContainer(name, bytes)
                         s.getDiskUsage(name)
                     }
-                    used = usage.getOrElse(0) { -1L }
-                    size = usage.getOrElse(1) { -1L }
+                    used = usage.usedBytes
+                    size = usage.sizeBytes
                     show()
                 } catch (e: CancellationException) {
                     throw e
@@ -661,5 +665,35 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
             network = c.network
             ports = c.ports
         }
+
+        /* A network as the value of its list (network_values) */
+        fun networkValue(network: Byte): String = when (network) {
+            Network.ISOLATED -> "isolated"
+            Network.PRIVATE -> "private"
+            else -> "shared"
+        }
+
+        fun networkOf(value: String): Byte = when (value) {
+            "isolated" -> Network.ISOLATED
+            "private" -> Network.PRIVATE
+            else -> Network.SHARED
+        }
+
+        /* Forwarded ports as typed: "8080:80, 2222:22"; null if not that */
+        fun parsePorts(text: String): Array<PortForward>? {
+            val ports = mutableListOf<PortForward>()
+            for (item in text.split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
+                val pair = item.split(':').map { it.trim().toIntOrNull() }
+                val host = pair.getOrNull(0)
+                val container = pair.getOrNull(1)
+                if (pair.size != 2 || host == null || container == null ||
+                        host !in 1..65535 || container !in 1..65535) return null
+                ports += PortForward().apply { hostPort = host; containerPort = container }
+            }
+            return ports.toTypedArray()
+        }
+
+        fun formatPorts(ports: Array<out PortForward>): String =
+            ports.joinToString(", ") { "${it.hostPort}:${it.containerPort}" }
     }
 }

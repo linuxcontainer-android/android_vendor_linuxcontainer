@@ -40,7 +40,7 @@ class LinuxContainerService : public BnLinuxContainerService {
                            const ::ndk::ScopedFileDescriptor& rootfs,
                            int64_t sizeBytes) override;
     Status deleteContainer(const std::string& name) override;
-    Status getDiskUsage(const std::string& name, std::vector<int64_t>* usage) override;
+    Status getDiskUsage(const std::string& name, ::aidl::linuxcontainer::DiskUsage* usage) override;
     Status resizeContainer(const std::string& name, int64_t sizeBytes) override;
     Status listFiles(const std::string& name, const std::string& user, const std::string& path,
                      std::vector<::aidl::linuxcontainer::FileEntry>* entries) override;

@@ -114,6 +114,7 @@
     <string name="network_shared_ports">Ports below 1024 need a private network</string>
     <string name="ports">Forwarded ports</string>
     <string name="ports_help">Port of Android:port of the container, with an isolated or private network</string>
+    <string name="ports_invalid">Forwarded ports: the port of Android, a colon and the port of the container, separated by commas (8080:80, 2222:22)</string>
     <string name="desktop">Desktop</string>
     <string name="desktop_title">%1$s — desktop</string>
     <string name="desktop_command">Desktop</string>

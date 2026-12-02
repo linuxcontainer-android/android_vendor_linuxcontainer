@@ -48,10 +48,10 @@ Config LoadConfig(const std::string& path) {
         } else if (key == "idmap" && ::android::base::ParseInt(value, &n) && n >= 0 &&
                    n < kIdmapSlots) {
             config.idmap = static_cast<int>(n);
-        } else if (key == "network" && ValidNetwork(value)) {
-            config.network = value;
+        } else if (key == "network") {
+            ParseNetwork(value, &config.network);
         } else if (key == "ports") {
-            config.ports = value;
+            ParseForwards(value, &config.forwards);
         } else if (key == "users" && !value.empty()) {
             config.users = ::android::base::Split(value, ",");
         }
@@ -66,8 +66,8 @@ bool SaveConfig(const std::string& path, const Config& config) {
                        "pids_max=" + std::to_string(config.limits.pids_max) + "\n" +
                        "owner=" + std::to_string(config.owner) + "\n" +
                        (config.idmap >= 0 ? "idmap=" + std::to_string(config.idmap) + "\n" : "") +
-                       "network=" + config.network + "\n" +
-                       "ports=" + config.ports + "\n" +
+                       "network=" + NetworkName(config.network) + "\n" +
+                       "ports=" + FormatForwards(config.forwards) + "\n" +
                        "users=" + ::android::base::Join(config.users, ",") + "\n";
     /* Written aside and renamed: never half a file */
     std::string tmp = path + ".new";

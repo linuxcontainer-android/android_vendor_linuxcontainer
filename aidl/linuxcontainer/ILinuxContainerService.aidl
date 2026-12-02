@@ -3,6 +3,7 @@ package linuxcontainer;
 
 import linuxcontainer.ContainerConfig;
 import linuxcontainer.ContainerState;
+import linuxcontainer.DiskUsage;
 import linuxcontainer.FileEntry;
 import linuxcontainer.ILinuxContainerCallback;
 import linuxcontainer.TerminalSession;
@@ -50,11 +51,8 @@ interface ILinuxContainerService {
      */
     void createContainer(@utf8InCpp String name, in ParcelFileDescriptor rootfs, long sizeBytes);
 
-    /**
-     * The space of a container: [used, size] in bytes, what its image takes on
-     * the device (it grows as files are written) and its size.
-     */
-    long[] getDiskUsage(@utf8InCpp String name);
+    /** The space of a container. */
+    DiskUsage getDiskUsage(@utf8InCpp String name);
 
     /*
      * Changes the size of the filesystem of a stopped container, larger or

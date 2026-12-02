@@ -114,6 +114,7 @@
     <string name="network_shared_ports">Le porte sotto la 1024 richiedono una rete privata</string>
     <string name="ports">Porte inoltrate</string>
     <string name="ports_help">Porta di Android:porta del container, con una rete isolata o privata</string>
+    <string name="ports_invalid">Porte inoltrate: la porta di Android, due punti e la porta del container, separate da virgole (8080:80, 2222:22)</string>
     <string name="desktop">Desktop</string>
     <string name="desktop_title">%1$s — desktop</string>
     <string name="desktop_command">Desktop</string>

@@ -3,10 +3,16 @@
 
 #include <stdint.h>
 
+#include <algorithm>
+#include <cctype>
 #include <string>
 #include <vector>
 
+#include <aidl/linuxcontainer/Network.h>
+#include <android/binder_enums.h>
+
 #include "cgroup.h"
+#include "forward.h"
 
 namespace linuxcontainerd {
 
@@ -16,8 +22,8 @@ struct Config {
     Limits limits;
     int owner = 0;                   // the Android user it belongs to
     int idmap = -1;                  // its range of host ids (IdmapBase), -1 until it has one
-    std::string network = "shared";  // shared, isolated or private (ValidNetwork)
-    std::string ports;               // forwarded ports: 8080:80,2222:22 (ParseForwards)
+    ::aidl::linuxcontainer::Network network = ::aidl::linuxcontainer::Network::SHARED;
+    std::vector<Forward> forwards;   // its forwarded ports, with a network of its own
     std::vector<std::string> users;  // its users with a home, as last seen running
 };
 
@@ -26,8 +32,22 @@ Config LoadConfig(const std::string& path);
 
 bool SaveConfig(const std::string& path, const Config& config);
 
-inline bool ValidNetwork(const std::string& n) {
-    return n == "shared" || n == "isolated" || n == "private";
+/* A network by its name in the settings and on the command lines: "shared", "isolated", "private" */
+inline std::string NetworkName(::aidl::linuxcontainer::Network network) {
+    std::string name = ::aidl::linuxcontainer::toString(network);
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    return name;
+}
+
+inline bool ParseNetwork(const std::string& name, ::aidl::linuxcontainer::Network* network) {
+    for (::aidl::linuxcontainer::Network n : ndk::enum_range<::aidl::linuxcontainer::Network>()) {
+        if (NetworkName(n) == name) {
+            *network = n;
+            return true;
+        }
+    }
+    return false;
 }
 
 /*

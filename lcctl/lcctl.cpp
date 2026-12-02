@@ -23,6 +23,8 @@
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
 
+#include "config.h"
+
 using Status = ::ndk::ScopedAStatus;
 using ::aidl::linuxcontainer::ContainerState;
 using ::aidl::linuxcontainer::ILinuxContainerService;
@@ -175,13 +177,16 @@ int main(int argc, char** argv) {
                config.imageInit ? "image" : "minimal",
                static_cast<long long>(config.memoryMaxBytes >> 20),
                static_cast<long long>(config.swapMaxBytes >> 20), config.pidsMax,
-               config.network.c_str());
+               linuxcontainerd::NetworkName(config.network).c_str());
         return 0;
     }
     if (cmd == "network" && argc == 4) {
         ::aidl::linuxcontainer::ContainerConfig config;
         if (int r = Check(svc->getConfig(name, &config))) return r;
-        config.network = argv[3];
+        if (!linuxcontainerd::ParseNetwork(argv[3], &config.network)) {
+            Usage();
+            return 2;
+        }
         return Check(svc->setConfig(name, config));
     }
     if (cmd == "create" && argc == 4) {
