@@ -17,6 +17,7 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Binder
 import android.os.IBinder
+import android.os.ServiceSpecificException
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
@@ -377,21 +378,21 @@ class SessionService : Service(), TerminalSessionClient {
         try {
             for (u in setup.users) {
                 try {
-                    ContainerUsers.add(service, name, u.name, u.password, false)
-                } catch (e: ContainerUsers.Failed) {
+                    ContainerUsers.running(service, name).addUser(name, u.name, u.password, false)
+                } catch (e: ServiceSpecificException) {
                     warnings += getString(R.string.user_not_created, u.name, e.message)
                     continue
                 }
                 if (u.admin) {
                     try {
-                        ContainerUsers.setAdmin(service, name, u.name, true)
-                    } catch (e: ContainerUsers.Failed) {
+                        service.setUserAdmin(name, u.name, true)
+                    } catch (e: ServiceSpecificException) {
                         warnings += getString(R.string.user_not_admin, u.name, e.message)
                     }
                 }
             }
             if (setup.rootPassword.isNotEmpty()) {
-                ContainerUsers.setRootPassword(service, name, setup.rootPassword)
+                ContainerUsers.running(service, name).setUserPassword(name, "root", setup.rootPassword)
             }
         } catch (e: Exception) {
             Log.w(TAG, "set up $name", e)

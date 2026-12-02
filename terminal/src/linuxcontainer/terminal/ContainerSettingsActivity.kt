@@ -31,8 +31,10 @@ import kotlinx.coroutines.withContext
 import linuxcontainer.ContainerConfig
 import linuxcontainer.ContainerState
 import linuxcontainer.ILinuxContainerService
+import linuxcontainer.ContainerUser
 import linuxcontainer.Network
 import linuxcontainer.PortForward
+import linuxcontainer.UserPassword
 
 /**
  * The settings of a container, as the settings of Android are: a change
@@ -254,10 +256,10 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                         val state = s.getState(name)
                         stopped = state == ContainerState.STOPPED || state == ContainerState.ERROR
                         if (state == ContainerState.RUNNING) {
-                            ContainerUsers.list(s, name) to true
+                            s.getUsers(name).toList() to true
                         } else {
                             s.listUsers(name).toList()
-                                .map { ContainerUsers.User(it, false) } to false
+                                .map { ContainerUser().apply { this.name = it } } to false
                         }
                     }
                 } catch (e: CancellationException) {
@@ -316,7 +318,7 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 .show()
         }
 
-        private fun showUsers(users: List<ContainerUsers.User>, known: Boolean) {
+        private fun showUsers(users: List<ContainerUser>, known: Boolean) {
             val ctx = context ?: return
             val category = pref<androidx.preference.PreferenceCategory>(USERS)
             userPrefs.forEach { category.removePreference(it) }
@@ -328,8 +330,8 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                     summary = if (!known) null else listOfNotNull(
                             getString(if (u.admin) R.string.user_admin else R.string.user_plain),
                             when (u.password) {
-                                ContainerUsers.Password.NONE -> getString(R.string.user_no_password)
-                                ContainerUsers.Password.LOCKED -> getString(R.string.user_locked)
+                                UserPassword.NONE -> getString(R.string.user_no_password)
+                                UserPassword.LOCKED -> getString(R.string.user_locked)
                                 else -> null
                             }).joinToString(" · ")
                     order = 10 + i
@@ -346,12 +348,12 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
             userNames = users.map { it.name }
             showAutoLogin()        }
 
-        private fun userActions(u: ContainerUsers.User, known: Boolean) {
+        private fun userActions(u: ContainerUser, known: Boolean) {
             val ctx = requireContext()
             val actions = mutableListOf(getString(R.string.change_password) to { userDialog(u.name) })
             if (known) {
                 actions += getString(if (u.admin) R.string.remove_admin else R.string.make_admin) to {
-                    op { s -> ContainerUsers.setAdmin(s, name, u.name, !u.admin) }
+                    op { s -> ContainerUsers.running(s, name).setUserAdmin(name, u.name, !u.admin) }
                 }
             }
             actions += getString(R.string.delete_user) to { confirmDeleteUser(u.name) }
@@ -399,8 +401,9 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                 dialog.dismiss()
                 val makeAdmin = admin.isChecked
                 op { s ->
-                    if (existing == null) ContainerUsers.add(s, name, n, p, makeAdmin)
-                    else ContainerUsers.setPassword(s, name, n, p)
+                    val running = ContainerUsers.running(s, name)
+                    if (existing == null) running.addUser(name, n, p, makeAdmin)
+                    else running.setUserPassword(name, n, p)
                 }
             }
         }
@@ -415,7 +418,7 @@ class ContainerSettingsActivity : CollapsingToolbarBaseActivity() {
                     val settings = TerminalSettings(requireContext())
                     val wasAuto = autoUser() == user
                     op { s ->
-                        ContainerUsers.delete(s, name, user)
+                        ContainerUsers.running(s, name).deleteUser(name, user)
                         /* The user the sessions logged in as is gone: the login is off */
                         if (wasAuto) {
                             settings.setUser(name, null)

@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 #include <sys/fsuid.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -51,6 +52,7 @@
 #include <linux/sched.h>
 
 #include <string>
+#include <vector>
 
 namespace linuxcontainerd {
 
@@ -854,8 +856,8 @@ int RunExtract(int argc, char** argv) {
 }
 
 int RunAttach(int argc, char** argv) {
-    if (argc != 5 && argc != 6) {
-        Log("usage: --attach FDS PTS USER [COMMAND]");
+    if (argc < 5) {
+        Log("usage: --attach FDS PTS USER [COMMAND] | --attach FDS - root PROGRAM [ARG...]");
         return 2;
     }
     std::vector<int> fds;
@@ -866,9 +868,15 @@ int RunAttach(int argc, char** argv) {
         fds.push_back(atoi(list.substr(pos, comma - pos).c_str()));
         pos = comma + 1;
     }
+    /* "-": no terminal, the standard input and output the service gave, and a program */
+    const bool terminal = strcmp(argv[3], "-") != 0;
+    if (!terminal && (strcmp(argv[4], "root") != 0 || argc < 6)) {
+        Log("--attach without a terminal: root and a program only");
+        return 2;
+    }
     const std::string pts = std::string("/dev/pts/") + argv[3];
     const std::string user = argv[4];
-    const char* command = argc == 6 ? argv[5] : nullptr;
+    const char* command = argc > 5 ? argv[5] : nullptr;
     if (fds.size() != kNsCount + 1) {
         Log("--attach: %zu descriptors", fds.size());
         return 2;
@@ -910,7 +918,7 @@ int RunAttach(int argc, char** argv) {
      * before vhangup) would otherwise leave the master reading EIO, as if
      * the session had ended, and its closing would hang the program up
      */
-    int hold = open(pts.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    int hold = terminal ? open(pts.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC) : -1;
 
     /* The new PID namespace applies to the children */
     pid_t child = fork();
@@ -918,16 +926,18 @@ int RunAttach(int argc, char** argv) {
     if (child == 0) {
         if (hold >= 0) close(hold);
         setsid();
-        int tty = open(pts.c_str(), O_RDWR);
-        if (tty < 0) {
-            Log("open %s: %s", pts.c_str(), strerror(errno));
-            _exit(1);
+        if (terminal) {
+            int tty = open(pts.c_str(), O_RDWR);
+            if (tty < 0) {
+                Log("open %s: %s", pts.c_str(), strerror(errno));
+                _exit(1);
+            }
+            ioctl(tty, TIOCSCTTY, 0);
+            dup2(tty, 0);
+            dup2(tty, 1);
+            dup2(tty, 2);
+            if (tty > 2) close(tty);
         }
-        ioctl(tty, TIOCSCTTY, 0);
-        dup2(tty, 0);
-        dup2(tty, 1);
-        dup2(tty, 2);
-        if (tty > 2) close(tty);
         /* The root of the container, whatever it then becomes */
         if (setgroups(0, nullptr) < 0 || setresgid(0, 0, 0) < 0 || setresuid(0, 0, 0) < 0) {
             Log("root of the container: %s", strerror(errno));
@@ -953,6 +963,12 @@ int RunAttach(int argc, char** argv) {
         setenv("TERM", "xterm-256color", 1);
         setenv("LANG", "C.UTF-8", 1);
         setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+        if (!terminal) {
+            setenv("HOME", "/root", 1);
+            execv(argv[5], &argv[5]);
+            Log("exec %s: %s", argv[5], strerror(errno));
+            _exit(127);
+        }
         if (user == "root") {
             setenv("HOME", "/root", 1);
             if (command) execl("/bin/sh", "sh", "-c", command, nullptr);

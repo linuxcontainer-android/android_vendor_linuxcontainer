@@ -64,6 +64,14 @@ class LinuxContainerService : public BnLinuxContainerService {
     Status openDisplay(const std::string& name, ::ndk::ScopedFileDescriptor* fd) override;
     Status openDesktopDisplay(const std::string& name, ::ndk::ScopedFileDescriptor* fd) override;
     Status listUsers(const std::string& name, std::vector<std::string>* users) override;
+    Status getUsers(const std::string& name,
+                    std::vector<::aidl::linuxcontainer::ContainerUser>* users) override;
+    Status addUser(const std::string& name, const std::string& user, const std::string& password,
+                   bool admin) override;
+    Status setUserPassword(const std::string& name, const std::string& user,
+                           const std::string& password) override;
+    Status setUserAdmin(const std::string& name, const std::string& user, bool admin) override;
+    Status deleteUser(const std::string& name, const std::string& user) override;
     Status registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
     Status unregisterCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) override;
     Status isEnabled(bool* enabled) override;
@@ -110,6 +118,19 @@ class LinuxContainerService : public BnLinuxContainerService {
                      const std::function<int(UserFiles&)>& fn);
     /* Runs a helper (mke2fs, --extract) and waits for it: the reaper reaps it */
     int RunAndWait(char* const argv[], int stdin_fd);
+    /*
+     * Runs PROGRAM (a path in the container, and its arguments) as root of a
+     * running container, without a shell, INPUT on its standard input; its
+     * error: the last line it wrote
+     */
+    Status RunAsRoot(const std::string& name, const std::vector<std::string>& program,
+                     const std::string& input);
+    /* The checks of the calls on users, and the root of the running container */
+    Status UserRoot(const std::string& name, const std::string& user, bool root_ok,
+                    android::base::unique_fd* root);
+    Status SetPassword(const std::string& name, int root_fd, const std::string& user,
+                       const std::string& password);
+    Status SetAdmin(const std::string& name, int root_fd, const std::string& user, bool admin);
 
     const std::string dir_;
     const std::string self_exe_;

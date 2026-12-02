@@ -35,8 +35,13 @@ enum InitKind : char {
 
 /*
  * linuxcontainerd --attach FDS PTS USER [COMMAND]: a login session in a
- * container, or COMMAND run by USER. FDS: its namespaces (kNamespaces, -1 for
- * the network of Android) and its root, as descriptors, comma separated.
+ * container on its pseudo-terminal PTS, or the shell command COMMAND run by
+ * USER.
+ * linuxcontainerd --attach FDS - root PROGRAM [ARG...]: PROGRAM (a path in the
+ * container) run by its root, without a terminal or a shell, on the standard
+ * input and output it was given.
+ * FDS: the namespaces of the container (kNamespaces, -1 for the network of
+ * Android) and its root, as descriptors, comma separated.
  */
 int RunAttach(int argc, char** argv);
 

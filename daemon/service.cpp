@@ -28,6 +28,7 @@
 #include <linux/sched.h>
 
 #include <android-base/file.h>
+#include <android-base/strings.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
 #include <android-base/unique_fd.h>
@@ -80,6 +81,22 @@ bool OwnNetwork(const std::vector<unique_fd>& ns) {
     struct stat theirs, ours;
     return ns.size() > kNsNet && fstat(ns[kNsNet].get(), &theirs) == 0 &&
            stat("/proc/self/ns/net", &ours) == 0 && theirs.st_ino != ours.st_ino;
+}
+
+/*
+ * The namespaces and the root of a running container as the FDS argument of
+ * --attach (net: its own only); KEEP gets the descriptors the child needs
+ */
+std::string AttachFds(const std::vector<unique_fd>& ns, int root, std::vector<int>* keep) {
+    std::string fds;
+    for (size_t i = 0; i < ns.size(); i++) {
+        int fd = i == kNsNet && !OwnNetwork(ns) ? -1 : ns[i].get();
+        fds += std::to_string(fd) + ",";
+        if (fd >= 0) keep->push_back(fd);
+    }
+    fds += std::to_string(root);
+    keep->push_back(root);
+    return fds;
 }
 
 /*
@@ -184,7 +201,7 @@ bool ValidName(const std::string& name) {
  * clone and exec it only uses async-signal-safe calls.
  */
 pid_t CloneAndExec(unsigned long ns_flags, int cgroup_fd, const char* exe, char* const argv[],
-                   const std::vector<int>& keep_fds, int stdin_fd = -1) {
+                   const std::vector<int>& keep_fds, int stdin_fd = -1, int stdout_fd = -1) {
     struct clone_args args = {};
     args.flags = ns_flags | (cgroup_fd >= 0 ? CLONE_INTO_CGROUP : 0);
     args.exit_signal = SIGCHLD;
@@ -200,6 +217,7 @@ pid_t CloneAndExec(unsigned long ns_flags, int cgroup_fd, const char* exe, char*
         fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC);
     }
     if (stdin_fd >= 0 && dup2(stdin_fd, 0) < 0) _exit(127);
+    if (stdout_fd >= 0 && (dup2(stdout_fd, 1) < 0 || dup2(stdout_fd, 2) < 0)) _exit(127);
     static char* const kEnv[] = {const_cast<char*>("PATH=/system/bin"), nullptr};
     execve(exe, argv, kEnv);
     _exit(127);
@@ -936,16 +954,8 @@ Status LinuxContainerService::openTerminal(const std::string& name, const std::s
     ws.ws_row = static_cast<unsigned short>(rows > 0 ? rows : 24);
     ioctl(master.get(), TIOCSWINSZ, &ws);
 
-    /* The namespaces and the root of the container, as descriptors (net: its own only) */
-    std::string fds_arg;
     std::vector<int> keep;
-    for (size_t i = 0; i < c.ns.size(); i++) {
-        int fd = i == kNsNet && !OwnNetwork(c.ns) ? -1 : c.ns[i].get();
-        fds_arg += std::to_string(fd) + ",";
-        if (fd >= 0) keep.push_back(fd);
-    }
-    fds_arg += std::to_string(c.root.get());
-    keep.push_back(c.root.get());
+    std::string fds_arg = AttachFds(c.ns, c.root.get(), &keep);
     std::string pts_arg = std::to_string(ptn);
     std::string user_arg = user;
     std::string command_arg = command.value_or("");
@@ -992,6 +1002,198 @@ Status LinuxContainerService::listUsers(const std::string& name,
     }
     *users = config.users;
     return Status::ok();
+}
+
+Status LinuxContainerService::RunAsRoot(const std::string& name,
+                                        const std::vector<std::string>& program,
+                                        const std::string& input) {
+    int in[2], out[2];
+    if (pipe2(in, O_CLOEXEC) < 0) return Error(ILinuxContainerService::ERROR_USERS, "pipe failed");
+    unique_fd in_rd(in[0]), in_wr(in[1]);
+    if (pipe2(out, O_CLOEXEC) < 0) return Error(ILinuxContainerService::ERROR_USERS, "pipe failed");
+    unique_fd out_rd(out[0]), out_wr(out[1]);
+    pid_t pid;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        Container& c = containers_[name];
+        if (c.state != ContainerState::RUNNING)
+            return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
+        unique_fd cgroup = OpenAttachCgroup(name);
+        if (cgroup < 0) return Error(ILinuxContainerService::ERROR_USERS, name + ": no cgroup");
+        std::vector<int> keep;
+        std::vector<std::string> strings = {"linuxcontainerd", "--attach",
+                                            AttachFds(c.ns, c.root.get(), &keep), "-", "root"};
+        strings.insert(strings.end(), program.begin(), program.end());
+        std::vector<char*> argv;
+        for (std::string& arg : strings) argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        pid = CloneAndExec(0, cgroup.get(), self_exe_.c_str(), argv.data(), keep, in_rd.get(),
+                           out_wr.get());
+        if (pid < 0)
+            return Error(ILinuxContainerService::ERROR_USERS,
+                         std::string("fork: ") + strerror(errno));
+        /* Held mu_ since the clone: the reaper sees it among helpers_ */
+        helpers_.insert(pid);
+    }
+    in_rd.reset();
+    out_wr.reset();
+    ::android::base::WriteFully(in_wr.get(), input.data(), input.size());
+    in_wr.reset();
+    std::string output;
+    ::android::base::ReadFdToString(out_rd.get(), &output);
+    int status;
+    {
+        std::unique_lock<std::mutex> l(mu_);
+        helper_cv_.wait(l, [&] { return helper_status_.count(pid) != 0; });
+        status = helper_status_[pid];
+        helper_status_.erase(pid);
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return Status::ok();
+    /* What it said last, or its status */
+    std::string said = ::android::base::Trim(
+            ::android::base::Split(::android::base::Trim(output), "\n").back());
+    LOG(WARNING) << name << ": " << program[0] << ": status " << status << ": " << said;
+    return Error(ILinuxContainerService::ERROR_USERS,
+                 said.empty() ? program[0] + ": exit status " + std::to_string(WEXITSTATUS(status))
+                              : said);
+}
+
+Status LinuxContainerService::UserRoot(const std::string& name, const std::string& user,
+                                       bool root_ok, unique_fd* root) {
+    if (Status s = CheckOn(); !s.isOk()) return s;
+    if (!Exists(name) || !Visible(name))
+        return Error(ILinuxContainerService::ERROR_NO_SUCH_CONTAINER, "no container " + name);
+    if (!user.empty() && (!ValidUser(user) || (user == "root" && !root_ok)))
+        return Error(ILinuxContainerService::ERROR_USERS, "invalid user " + user);
+    std::lock_guard<std::mutex> l(mu_);
+    Container& c = containers_[name];
+    if (c.state != ContainerState::RUNNING)
+        return Error(ILinuxContainerService::ERROR_INVALID_STATE, name + " is not running");
+    root->reset(fcntl(c.root.get(), F_DUPFD_CLOEXEC, 0));
+    return Status::ok();
+}
+
+namespace {
+
+bool HasUser(int root_fd, const std::string& user) {
+    std::vector<std::string> users = ListUsers(root_fd);
+    return std::find(users.begin(), users.end(), user) != users.end();
+}
+
+bool IsAdmin(int root_fd, const std::string& user) {
+    for (const AdminGroup& g : ReadAdminGroups(root_fd))
+        if (std::find(g.members.begin(), g.members.end(), user) != g.members.end()) return true;
+    return false;
+}
+
+/* The first of the programs NAMES the container has: its path and the name found */
+std::pair<std::string, std::string> FindFirst(int root_fd, std::initializer_list<const char*> names) {
+    for (const char* n : names)
+        if (std::string path = FindProgram(root_fd, n); !path.empty()) return {path, n};
+    return {};
+}
+
+Status Missing(const std::string& what) {
+    return Error(ILinuxContainerService::ERROR_USERS, "the container has no " + what);
+}
+
+}  // namespace
+
+/* The password of USER: chpasswd, or none (passwd -d) if empty */
+Status LinuxContainerService::SetPassword(const std::string& name, int root_fd,
+                                          const std::string& user, const std::string& password) {
+    if (password.empty()) {
+        std::string passwd = FindProgram(root_fd, "passwd");
+        if (passwd.empty()) return Missing("passwd");
+        return RunAsRoot(name, {passwd, "-d", user}, "");
+    }
+    std::string chpasswd = FindProgram(root_fd, "chpasswd");
+    if (chpasswd.empty()) return Missing("chpasswd");
+    return RunAsRoot(name, {chpasswd}, user + ":" + password + "\n");
+}
+
+/* Into the first group of the administrators the container has, or out of all of them */
+Status LinuxContainerService::SetAdmin(const std::string& name, int root_fd,
+                                       const std::string& user, bool admin) {
+    std::vector<AdminGroup> groups = ReadAdminGroups(root_fd);
+    if (admin) {
+        if (groups.empty()) return Missing("group of administrators (sudo, wheel, admin)");
+        if (IsAdmin(root_fd, user)) return Status::ok();
+        auto [tool, kind] = FindFirst(root_fd, {"usermod", "addgroup"});
+        if (tool.empty()) return Missing("usermod or addgroup");
+        Status s = kind == "usermod" ? RunAsRoot(name, {tool, "-aG", groups[0].name, user}, "")
+                                     : RunAsRoot(name, {tool, user, groups[0].name}, "");
+        if (!s.isOk()) return s;
+    } else {
+        auto [tool, kind] = FindFirst(root_fd, {"gpasswd", "delgroup"});
+        for (const AdminGroup& g : groups) {
+            if (std::find(g.members.begin(), g.members.end(), user) == g.members.end()) continue;
+            if (tool.empty()) return Missing("gpasswd or delgroup");
+            Status s = kind == "gpasswd" ? RunAsRoot(name, {tool, "-d", user, g.name}, "")
+                                         : RunAsRoot(name, {tool, user, g.name}, "");
+            if (!s.isOk()) return s;
+        }
+    }
+    if (IsAdmin(root_fd, user) != admin)
+        return Error(ILinuxContainerService::ERROR_USERS, user + ": the groups did not change");
+    return Status::ok();
+}
+
+Status LinuxContainerService::getUsers(const std::string& name,
+                                        std::vector<::aidl::linuxcontainer::ContainerUser>* users) {
+    unique_fd root;
+    if (Status s = UserRoot(name, "", false, &root); !s.isOk()) return s;
+    *users = ReadAccounts(root.get());
+    return Status::ok();
+}
+
+/* With its home; the shell: bash if the container has it (useradd's default is often sh) */
+Status LinuxContainerService::addUser(const std::string& name, const std::string& user,
+                                       const std::string& password, bool admin) {
+    unique_fd root;
+    if (Status s = UserRoot(name, user, false, &root); !s.isOk()) return s;
+    if (HasUser(root.get(), user))
+        return Error(ILinuxContainerService::ERROR_USERS, user + " exists");
+    auto [tool, kind] = FindFirst(root.get(), {"useradd", "adduser"});
+    if (tool.empty()) return Missing("useradd or adduser");
+    std::string shell = FindProgram(root.get(), "bash");
+    if (shell.empty()) shell = "/bin/sh";
+    Status s = kind == "useradd" ? RunAsRoot(name, {tool, "-m", "-s", shell, user}, "")
+                                 : RunAsRoot(name, {tool, "-D", "-s", shell, user}, "");
+    if (!s.isOk()) return s;
+    if (!HasUser(root.get(), user))
+        return Error(ILinuxContainerService::ERROR_USERS, user + " was not created");
+    if (!password.empty()) {
+        if (Status p = SetPassword(name, root.get(), user, password); !p.isOk()) return p;
+    }
+    return admin ? SetAdmin(name, root.get(), user, true) : Status::ok();
+}
+
+Status LinuxContainerService::setUserPassword(const std::string& name, const std::string& user,
+                                               const std::string& password) {
+    unique_fd root;
+    if (Status s = UserRoot(name, user, true, &root); !s.isOk()) return s;
+    return SetPassword(name, root.get(), user, password);
+}
+
+Status LinuxContainerService::setUserAdmin(const std::string& name, const std::string& user,
+                                            bool admin) {
+    unique_fd root;
+    if (Status s = UserRoot(name, user, false, &root); !s.isOk()) return s;
+    return SetAdmin(name, root.get(), user, admin);
+}
+
+/* Gone, with its home: what the tools say does not matter if it is gone (userdel warns of a mail spool) */
+Status LinuxContainerService::deleteUser(const std::string& name, const std::string& user) {
+    unique_fd root;
+    if (Status s = UserRoot(name, user, false, &root); !s.isOk()) return s;
+    auto [tool, kind] = FindFirst(root.get(), {"userdel", "deluser"});
+    if (tool.empty()) return Missing("userdel or deluser");
+    Status s = kind == "userdel" ? RunAsRoot(name, {tool, "-r", user}, "")
+                                 : RunAsRoot(name, {tool, "--remove-home", user}, "");
+    if (!HasUser(root.get(), user)) return Status::ok();
+    return s.isOk() ? Error(ILinuxContainerService::ERROR_USERS, user + " was not deleted")
+                    : std::move(s);
 }
 
 Status LinuxContainerService::registerCallback(const std::shared_ptr<ILinuxContainerCallback>& callback) {

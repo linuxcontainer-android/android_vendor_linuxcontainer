@@ -3,6 +3,7 @@ package linuxcontainer;
 
 import linuxcontainer.ContainerConfig;
 import linuxcontainer.ContainerState;
+import linuxcontainer.ContainerUser;
 import linuxcontainer.DiskUsage;
 import linuxcontainer.FileEntry;
 import linuxcontainer.ILinuxContainerCallback;
@@ -23,6 +24,8 @@ interface ILinuxContainerService {
     const int ERROR_CREATE_FAILED = 6;
     const int ERROR_FILE = 7;
     const int ERROR_RESIZE_FAILED = 8;
+    /** A change of the users failed: the message is what the tools of the container said. */
+    const int ERROR_USERS = 9;
 
     /** Names of the installed containers. */
     @utf8InCpp String[] listContainers();
@@ -116,6 +119,29 @@ interface ILinuxContainerService {
      * while it runs, as last seen otherwise (empty if never seen running).
      */
     @utf8InCpp String[] listUsers(@utf8InCpp String name);
+
+    /*
+     * The users of a running container (as listUsers), whether they administer
+     * it and their passwords. The changes run the tools of its distribution
+     * (useradd or the adduser of BusyBox, chpasswd, usermod or addgroup...) as
+     * its root; the password of a user goes to chpasswd, never on a command
+     * line. ERROR_INVALID_STATE if the container is not running.
+     */
+    ContainerUser[] getUsers(@utf8InCpp String name);
+
+    /** A new user with a home; its password (none if empty); an administrator if admin. */
+    void addUser(@utf8InCpp String name, @utf8InCpp String user, @utf8InCpp String password,
+            boolean admin);
+
+    /** The password of a user, root included (none if empty). */
+    void setUserPassword(@utf8InCpp String name, @utf8InCpp String user,
+            @utf8InCpp String password);
+
+    /** Adds the user to the group of the administrators, or removes it from it. */
+    void setUserAdmin(@utf8InCpp String name, @utf8InCpp String user, boolean admin);
+
+    /** Deletes a user and its home. */
+    void deleteUser(@utf8InCpp String name, @utf8InCpp String user);
 
     void registerCallback(ILinuxContainerCallback callback);
     void unregisterCallback(ILinuxContainerCallback callback);

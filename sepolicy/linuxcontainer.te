@@ -199,6 +199,9 @@ allow linuxcontainerd linuxcontainer:{ file lnk_file } read;
 # the init and of what writes to /dev/console
 allow linuxcontainer linuxcontainerd:fd use;
 allow linuxcontainer linuxcontainerd:fifo_file { open write getattr append };
+# The commands that change the users (getUsers and the like): their input and
+# output are pipes of the service
+allow linuxcontainer linuxcontainerd:fifo_file read;
 
 # More of systemd: message queues, the sandboxing of its services (keyrings,
 # delegated cgroups), the network it reads (it does not change it: no

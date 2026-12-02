@@ -26,8 +26,13 @@
 #include <android-base/parseint.h>
 #include <android-base/strings.h>
 
+#include <map>
+#include <set>
+
 namespace linuxcontainerd {
 
+using ::aidl::linuxcontainer::ContainerUser;
+using ::aidl::linuxcontainer::UserPassword;
 using ::android::base::unique_fd;
 
 int OpenInContainer(int root_fd, const std::string& path, int flags, mode_t mode) {
@@ -93,9 +98,9 @@ int DeleteAt(int dir_fd, const std::string& name) {
 
 namespace {
 
-/* The /etc/passwd of a container, empty if it has none */
-std::string ReadPasswd(int root_fd) {
-    int fd = OpenInContainer(root_fd, "/etc/passwd", O_RDONLY);
+/* A file of the /etc of a container (passwd, group, shadow), empty if it has none */
+std::string ReadEtc(int root_fd, const char* name) {
+    int fd = OpenInContainer(root_fd, std::string("/etc/") + name, O_RDONLY);
     if (fd < 0) return "";
     std::string text;
     char buf[4096];
@@ -109,7 +114,7 @@ std::string ReadPasswd(int root_fd) {
 
 std::vector<std::string> ListUsers(int root_fd) {
     std::vector<std::pair<uid_t, std::string>> users;
-    for (const std::string& line : ::android::base::Split(ReadPasswd(root_fd), "\n")) {
+    for (const std::string& line : ::android::base::Split(ReadEtc(root_fd, "passwd"), "\n")) {
         std::vector<std::string> f = ::android::base::Split(line, ":");
         uid_t uid;
         if (f.size() >= 6 && ValidUser(f[0]) && ::android::base::ParseUint(f[2], &uid) &&
@@ -122,8 +127,58 @@ std::vector<std::string> ListUsers(int root_fd) {
     return names;
 }
 
+std::vector<AdminGroup> ReadAdminGroups(int root_fd) {
+    std::map<std::string, std::vector<std::string>> found;
+    for (const std::string& line : ::android::base::Split(ReadEtc(root_fd, "group"), "\n")) {
+        std::vector<std::string> f = ::android::base::Split(line, ":");
+        if (f.size() < 4) continue;
+        std::vector<std::string> members;
+        for (const std::string& m : ::android::base::Split(f[3], ","))
+            if (!m.empty()) members.push_back(m);
+        found[f[0]] = members;
+    }
+    std::vector<AdminGroup> groups;
+    for (const char* name : {"sudo", "wheel", "admin"})
+        if (auto g = found.find(name); g != found.end()) groups.push_back({g->first, g->second});
+    return groups;
+}
+
+std::string FindProgram(int root_fd, const std::string& name) {
+    for (const char* dir : {"/usr/sbin/", "/usr/bin/", "/sbin/", "/bin/"}) {
+        std::string path = dir + name;
+        int fd = OpenInContainer(root_fd, path, O_PATH);
+        if (fd < 0) continue;
+        struct stat st;
+        bool executable = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_IXUSR);
+        close(fd);
+        if (executable) return path;
+    }
+    return "";
+}
+
+std::vector<ContainerUser> ReadAccounts(int root_fd) {
+    std::vector<ContainerUser> users;
+    for (const std::string& name : ListUsers(root_fd)) users.push_back({.name = name});
+    std::set<std::string> admins;
+    for (const AdminGroup& g : ReadAdminGroups(root_fd))
+        admins.insert(g.members.begin(), g.members.end());
+    std::map<std::string, UserPassword> passwords;
+    for (const std::string& line : ::android::base::Split(ReadEtc(root_fd, "shadow"), "\n")) {
+        std::vector<std::string> f = ::android::base::Split(line, ":");
+        if (f.size() < 2) continue;
+        passwords[f[0]] = f[1].empty()                                  ? UserPassword::NONE
+                          : f[1][0] == '!' || f[1][0] == '*'            ? UserPassword::LOCKED
+                                                                         : UserPassword::SET;
+    }
+    for (ContainerUser& u : users) {
+        u.admin = admins.count(u.name) != 0;
+        if (auto p = passwords.find(u.name); p != passwords.end()) u.password = p->second;
+    }
+    return users;
+}
+
 bool LookupUser(int root_fd, const std::string& user, uid_t* uid, gid_t* gid) {
-    std::string text = ReadPasswd(root_fd);
+    std::string text = ReadEtc(root_fd, "passwd");
     if (text.empty()) return false;
     for (const std::string& line : ::android::base::Split(text, "\n")) {
         std::vector<std::string> f = ::android::base::Split(line, ":");

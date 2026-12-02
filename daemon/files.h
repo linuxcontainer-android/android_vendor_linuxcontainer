@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include <aidl/linuxcontainer/ContainerUser.h>
 #include <android-base/unique_fd.h>
 
 namespace linuxcontainerd {
@@ -38,6 +39,19 @@ bool LookupUser(int root_fd, const std::string& user, uid_t* uid, gid_t* gid);
 
 /* The users of a container with a home in /home (its /etc/passwd), by uid */
 std::vector<std::string> ListUsers(int root_fd);
+
+/* The groups of the administrators a container has (sudo, wheel, admin), in that order */
+struct AdminGroup {
+    std::string name;
+    std::vector<std::string> members;
+};
+std::vector<AdminGroup> ReadAdminGroups(int root_fd);
+
+/* The path of the program NAME in the container (its sbin and bin), empty if it has none */
+std::string FindProgram(int root_fd, const std::string& name);
+
+/* The same users, whether they administer the container, and their passwords */
+std::vector<::aidl::linuxcontainer::ContainerUser> ReadAccounts(int root_fd);
 
 /*
  * The files of a container, seen by one of its users: paths are absolute in
