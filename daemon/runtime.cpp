@@ -100,15 +100,6 @@ void WriteFile(const std::string& path, const std::string& content) {
 constexpr char kResolvConf[] = "nameserver 127.0.0.53\noptions edns0 trust-ad\n";
 constexpr char kOurResolvLink[] = "../run/linuxcontainer/resolv.conf";
 
-std::string ReadSmallFile(const std::string& path) {
-    int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return "";
-    char buf[512];
-    ssize_t n = read(fd, buf, sizeof(buf));
-    close(fd);
-    return n > 0 ? std::string(buf, n) : "";
-}
-
 void MakeDirs(const std::string& path) {
     for (size_t i = 1; (i = path.find('/', i)) != std::string::npos; i++)
         mkdir(path.substr(0, i).c_str(), 0755);
@@ -122,9 +113,8 @@ void MakeDirs(const std::string& path) {
  * its link leads (into /run, as for systemd-resolved). A network of its own
  * has its DNS from DHCP, as the image does it.
  *
- * Ours left in the image (written there by earlier versions, or linked to for
- * want of a resolv.conf) is taken back: what manages it in the image has its
- * link again, or makes it.
+ * Our link, made where the image had no resolv.conf, goes when it starts with
+ * another network: what manages it in the image has its link again, or makes it.
  */
 void SetupResolvConf(const std::string& root, Network network) {
     const std::string path = root + "/etc/resolv.conf";
@@ -132,9 +122,7 @@ void SetupResolvConf(const std::string& root, Network network) {
     bool exists = lstat(path.c_str(), &st) == 0;
     char link[256];
     ssize_t n = exists && S_ISLNK(st.st_mode) ? readlink(path.c_str(), link, sizeof(link) - 1) : -1;
-    bool ours = (exists && S_ISREG(st.st_mode) && ReadSmallFile(path) == kResolvConf) ||
-                (n > 0 && std::string(link, n) == kOurResolvLink);
-    if (ours) {
+    if (n > 0 && std::string(link, n) == kOurResolvLink) {
         unlink(path.c_str());
         exists = false;
         /* What manages it in the image: systemd-resolved, netconfig (openSUSE) */

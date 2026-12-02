@@ -46,17 +46,14 @@ class ContainerDocumentsProvider : DocumentsProvider() {
 
     /*
      * Document ids: CONTAINER/USER:/absolute/path, a root for each user of a
-     * container with a home; the files as that user sees them. CONTAINER
-     * alone (ids from before the users) is the user of the settings.
+     * container with a home; the files as that user sees them.
      */
-
-    private fun user(): String = TerminalSettings(requireContext()).user()
 
     /* The container of a root */
     private fun nameOf(root: String) = root.substringBefore('/')
 
     /* The user of a root */
-    private fun userOf(root: String) = if ('/' in root) root.substringAfter('/') else user()
+    private fun userOf(root: String) = root.substringAfter('/')
 
     private fun homeOf(root: String) = "/home/" + userOf(root)
 
@@ -88,9 +85,10 @@ class ContainerDocumentsProvider : DocumentsProvider() {
         val cursor = MatrixCursor(projection ?: ROOT_COLUMNS)
         val service = ContainerService.on() ?: return cursor
         try {
+            val settingsUser = TerminalSettings(requireContext()).user()
             for (name in service.listContainers()) {
                 /* Its users with a home (as last seen running); the one of the settings first */
-                val users = (listOf(user()) + service.listUsers(name)).distinct()
+                val users = (listOf(settingsUser) + service.listUsers(name)).distinct()
                 for (u in users) {
                     val root = rootOf(name, u)
                     cursor.newRow()
@@ -277,7 +275,7 @@ class ContainerDocumentsProvider : DocumentsProvider() {
 
         private fun rootOfDoc(docId: String): String {
             val colon = docId.indexOf(':')
-            if (colon <= 0) throw FileNotFoundException(docId)
+            if (colon <= 0 || '/' !in docId.substring(0, colon)) throw FileNotFoundException(docId)
             return docId.substring(0, colon)
         }
 

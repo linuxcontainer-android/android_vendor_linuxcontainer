@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 /*
  * The settings of a container: a few "key=value" lines next to its image.
- *   init=minimal|image ("systemd" is read as image)
+ *   init=minimal|image
  *   memory_max=BYTES
  *   swap_max=BYTES
  *   pids_max=N
- *   owner=ANDROID_USER (0 if missing: containers made before there were owners)
+ *   owner=ANDROID_USER (the user it belongs to)
  *   users=NAME,NAME... (its users with a home, as last seen running)
  *   idmap=SLOT (its range of host ids: IdmapBase)
  *   network=shared|isolated|private
@@ -36,7 +36,7 @@ Config LoadConfig(const std::string& path) {
         std::string value = ::android::base::Trim(line.substr(eq + 1));
         int64_t n;
         if (key == "init") {
-            config.image_init = value == "image" || value == "systemd";
+            config.image_init = value == "image";
         } else if (key == "memory_max" && ::android::base::ParseInt(value, &n) && n > 0) {
             config.limits.memory_max = n;
         } else if (key == "swap_max" && ::android::base::ParseInt(value, &n) && n >= 0) {
