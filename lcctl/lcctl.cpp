@@ -108,7 +108,21 @@ void Usage() {
             "       lcctl delete NAME\n"
             "       lcctl resize NAME SIZE_MB\n"
             "       lcctl network NAME shared|isolated|private\n"
-            "       lcctl config NAME [minimal|image] [MEMORY_MB SWAP_MB PIDS]\n");
+            "       lcctl config NAME [minimal|image] [MEMORY_MB SWAP_MB PIDS]\n"
+            "       lcctl ports NAME [HOST:CONTAINER...]\n"
+            "       lcctl users NAME\n"
+            "       lcctl useradd NAME USER [admin] < PASSWORD\n"
+            "       lcctl passwd NAME USER < PASSWORD\n"
+            "       lcctl admin NAME USER on|off\n"
+            "       lcctl userdel NAME USER\n"
+            "PASSWORD: a line of the standard input, none if empty\n");
+}
+
+/* A line of the standard input, without its newline */
+std::string ReadLine() {
+    std::string line;
+    for (int c; (c = getchar()) != EOF && c != '\n';) line += static_cast<char>(c);
+    return line;
 }
 
 }  // namespace
@@ -173,13 +187,50 @@ int main(int argc, char** argv) {
         if (argc > 3) {
             if (int r = Check(svc->setConfig(name, config))) return r;
         }
-        printf("init=%s memory=%lld MB swap=%lld MB pids=%d network=%s\n",
+        printf("init=%s memory=%lld MB swap=%lld MB pids=%d network=%s ports=",
                config.imageInit ? "image" : "minimal",
                static_cast<long long>(config.memoryMaxBytes >> 20),
                static_cast<long long>(config.swapMaxBytes >> 20), config.pidsMax,
                linuxcontainerd::NetworkName(config.network).c_str());
+        for (size_t i = 0; i < config.ports.size(); i++)
+            printf("%s%d:%d", i ? "," : "", config.ports[i].hostPort, config.ports[i].containerPort);
+        ::aidl::linuxcontainer::DiskUsage usage;
+        if (svc->getDiskUsage(name, &usage).isOk())
+            printf(" disk=%lld/%lld MB", static_cast<long long>(usage.usedBytes >> 20),
+                   static_cast<long long>(usage.sizeBytes >> 20));
+        printf("\n");
         return 0;
     }
+    if (cmd == "ports") {
+        ::aidl::linuxcontainer::ContainerConfig config;
+        if (int r = Check(svc->getConfig(name, &config))) return r;
+        config.ports.clear();
+        for (int i = 3; i < argc; i++) {
+            ::aidl::linuxcontainer::PortForward p;
+            if (sscanf(argv[i], "%d:%d", &p.hostPort, &p.containerPort) != 2) {
+                Usage();
+                return 2;
+            }
+            config.ports.push_back(p);
+        }
+        return Check(svc->setConfig(name, config));
+    }
+    if (cmd == "users") {
+        std::vector<::aidl::linuxcontainer::ContainerUser> users;
+        if (int r = Check(svc->getUsers(name, &users))) return r;
+        for (const auto& u : users)
+            printf("%s\t%s\t%s\n", u.name.c_str(), u.admin ? "admin" : "-",
+                   toString(u.password).c_str());
+        return 0;
+    }
+    if (cmd == "useradd" && (argc == 4 || argc == 5)) {
+        bool admin = argc == 5 && !strcmp(argv[4], "admin");
+        return Check(svc->addUser(name, argv[3], ReadLine(), admin));
+    }
+    if (cmd == "passwd" && argc == 4) return Check(svc->setUserPassword(name, argv[3], ReadLine()));
+    if (cmd == "admin" && argc == 5)
+        return Check(svc->setUserAdmin(name, argv[3], !strcmp(argv[4], "on")));
+    if (cmd == "userdel" && argc == 4) return Check(svc->deleteUser(name, argv[3]));
     if (cmd == "network" && argc == 4) {
         ::aidl::linuxcontainer::ContainerConfig config;
         if (int r = Check(svc->getConfig(name, &config))) return r;

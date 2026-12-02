@@ -142,7 +142,7 @@ Each container has one of three networks (its settings, or `lcctl network`):
    machines, both would want it.
 
 With an isolated or a private network, ports of Android can be forwarded to
-ports of the container (`ports=8080:80,2222:22`, TCP): the service listens on
+ports of the container (TCP; its settings, or `lcctl ports NAME 8080:80 2222:22`): the service listens on
 Android's and connects to 127.0.0.1 of the container.
 
 ## What the device needs
