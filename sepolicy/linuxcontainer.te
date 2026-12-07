@@ -80,9 +80,10 @@ allowxperm linuxcontainer self:packet_socket ioctl { SIOCGIFINDEX SIOCGIFHWADDR 
 allow linuxcontainer self:unix_dgram_socket ioctl;
 allowxperm linuxcontainer self:unix_dgram_socket ioctl { SIOCGIFNAME SIOCGIFINDEX SIOCGIFHWADDR SIOCGIFFLAGS SIOCGIFMTU };
 # Probed: a terminal on /proc/uptime (netconfig); the RTCs (systemd) and
-# loop devices (umount) of Android
+# loop devices (umount, LibreOffice) of Android
 dontaudit linuxcontainer proc_uptime:file ioctl;
 dontaudit linuxcontainer { sysfs_rtc sysfs_loop }:dir search;
+dontaudit linuxcontainer sysfs_loop:file r_file_perms;
 # The sandboxing of systemd (ProtectKernelLogs=, ProtectHostname=...): mounts
 # over the files of the container's own /proc and devpts, in its own mount
 # namespace. Over /proc Android allows them to init only: systemd goes
@@ -138,7 +139,7 @@ allow linuxcontainer {
     proc_filesystems proc_cpuinfo
 }:file r_file_perms;
 r_dir_file(linuxcontainer, cgroup_v2)
-allow linuxcontainer { proc_pid_max proc_tty_drivers }:file r_file_perms;
+allow linuxcontainer { proc_pid_max proc_tty_drivers proc_overflowid }:file r_file_perms;
 # sudo probes /proc/sys/kernel/cap_last_cap and seccomp/actions_avail, unlabeled
 # (denied to system domains) and optional to it
 dontaudit linuxcontainer proc:file r_file_perms;
@@ -184,7 +185,7 @@ allowxperm linuxcontainer { self tmpfs proc_pid_max proc_random }:file ioctl { T
 allowxperm linuxcontainer self:fifo_file ioctl 0x542a;
 # The same probes on memfds and unlabeled /proc files: Android denies them
 dontaudit linuxcontainer self:memfd_file ioctl;
-dontaudit linuxcontainer proc:file ioctl;
+dontaudit linuxcontainer { proc proc_overflowid }:file ioctl;
 # What a container may not do on Android: device nodes, file capabilities,
 # the firewall; systemd does without
 dontaudit linuxcontainer self:capability { mknod setfcap };
@@ -243,8 +244,9 @@ allowxperm linuxcontainer self:netlink_route_socket nlmsg { RTM_NEWADDR RTM_NEWR
 dontaudit linuxcontainer proc_net:file ioctl;
 dontaudit linuxcontainer { null_device zero_device random_device }:chr_file setattr;
 # The generators of systemd run in a namespace of their own, where it remounts
-# the devpts of the container (its own instance)
-allow linuxcontainer devpts:filesystem remount;
+# the devpts of the container (its own instance); bubblewrap (the sandbox of
+# Flatpak and of the image loaders of GTK) mounts a new instance in its /dev
+allow linuxcontainer devpts:filesystem { mount remount };
 dontaudit linuxcontainer { proc_security proc_sysrq }:file rw_file_perms;
 # The network settings of its own network (wicked, networkd: arp_notify,
 # disable_ipv6...). Those of Android's, with the shared network, belong to

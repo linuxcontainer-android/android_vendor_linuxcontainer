@@ -3,3 +3,5 @@
 # has the type, not the label of the filesystem
 genfscon mqueue / u:object_r:mqueue:s0
 genfscon sysfs /module/apparmor u:object_r:sysfs_apparmor:s0
+genfscon proc /sys/kernel/overflowuid u:object_r:proc_overflowid:s0
+genfscon proc /sys/kernel/overflowgid u:object_r:proc_overflowid:s0

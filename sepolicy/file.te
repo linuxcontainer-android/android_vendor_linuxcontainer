@@ -34,3 +34,8 @@ type sysfs_apparmor, fs_type, sysfs_type;
 type linuxcontainer_shm, file_type;
 allow linuxcontainer_shm self:filesystem associate;
 typeattribute linuxcontainer_shm mlstrustedobject;
+
+# The ids that stand for an unmapped user and group in a user namespace
+# (/proc/sys/kernel/overflowuid and overflowgid): bubblewrap reads them before
+# it creates one, and stops when it cannot
+type proc_overflowid, fs_type, proc_type;
